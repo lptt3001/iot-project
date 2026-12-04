@@ -1,5 +1,5 @@
 {
-  "model_version": "ptit-insects-p2-species-recall-20261204-v4",
+  "model_version": "ptit-insects-p2-balanced-v5",
   "classes": [
     "Cnaphalocrocis_medinalis",
     "Plutella_xylostella",
@@ -10,13 +10,13 @@
   ],
   "insect_model": "model-03244ece8737.onnx",
   "insect_sha256": "03244ece87370b4b4f09c7950a5e8128aa1e0681ff3956d9d034e90de037c0e4",
-  "insect_threshold": 0.075,
+  "insect_threshold": 0.1,
   "species_model": "model-ca8b834e8d52.onnx",
   "species_sha256": "ca8b834e8d52f62a0e8ef54b50a5d3449136ae41e13b3418de54a5ca6b1ccca1",
   "species_threshold": 0.25,
   "species_margin": 0.03,
   "input": "RGB float32 /255; 640 square letterbox114; full+320 tiles; NMS.45",
-  "limitations": "Recall-first experimental operating point. Substantial false positives, including screen borders/icons in rephotographs. Counts are model predictions, not verified insects; no pathogen diagnosis.",
+  "limitations": "The 0.10 operating point reduced generic boxes on the three demo images. Labeled field accuracy at this threshold is unmeasured. The generic validation/test figures below are historical at 0.075. Counts are model predictions; no pathogen diagnosis.",
   "training_data": {
     "name": "RicePest-30 + six-species replay",
     "url": "https://github.com/kkb20334-lang/RicePest-30",
@@ -24,7 +24,7 @@
     "commit": "206e0a990edb99efa75ca7beb9d5f1243c807c0d"
   },
   "architecture": "YOLOv8n preserved P3/P4/P5 + parallel P2 (stride4), 34000 points",
-  "detection_profile": "recall",
+  "detection_profile": "balanced",
   "generic_validation": {
     "threshold": 0.075,
     "tp": 731,
