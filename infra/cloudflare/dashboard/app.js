@@ -249,9 +249,21 @@ function imageAttribution(row){
  if(row.capture_origin==='upload'||row.source==='upload')return account?`Tải lên · tài khoản ${account}`:'Ảnh tải lên · chưa lưu tài khoản';
  return 'Ảnh cũ · chưa lưu nguồn chụp';
 }
+function aiAnnotationLayout(d,width,height,compact=false){
+ const code=Object.hasOwn(aiSpecies,d.pest_code)?d.pest_code:'unknown',name=aiSpecies[code];
+ const font=Math.max(12,width/(compact?36:55)),padding=font*.3;
+ const labelWidth=Math.min(width,name.length*font*.62+padding*2),labelHeight=font*1.45;
+ const x=d.x_min*width,y=d.y_min*height;
+ return {code,name,font,padding,labelWidth,labelHeight,x,y,w:(d.x_max-d.x_min)*width,h:(d.y_max-d.y_min)*height,
+  labelX:Math.max(0,Math.min(x,width-labelWidth)),labelY:Math.max(0,Math.min(y>=labelHeight?y-labelHeight:y,height-labelHeight))};
+}
+function aiAnnotationMarkup(d,width,height,compact=false){
+ const a=aiAnnotationLayout(d,width,height,compact),color=a.code==='unknown'?'#a52368':'#194bc4';
+ return `<g class="ai-detection" data-class="${esc(a.code)}"><title>${esc(a.name)} · điểm model ${number(d.confidence,2)}</title><rect class="ai-box" data-class="${esc(a.code)}" x="${a.x}" y="${a.y}" width="${a.w}" height="${a.h}" fill="none"/><g class="ai-label" style="stroke:none" transform="translate(${a.labelX} ${a.labelY})"><rect width="${a.labelWidth}" height="${a.labelHeight}" rx="${a.padding}" fill="${color}" fill-opacity=".94"/><text x="${a.padding}" y="${a.font*1.08}" style="fill:#fff;stroke:none;font-family:Arial,sans-serif;font-size:${a.font}px;font-weight:600">${esc(a.name)}</text></g></g>`;
+}
 function imagePreview(row){
  const detections=row.analysis?.detections||row.detections||[],width=row.analysis?.width||960,height=row.analysis?.height||600;
- return `<div class="image-preview"><img src="${mediaPath(row.id,Boolean(row.deleted_at))}" alt="${row.source==='hardware'?'Ảnh camera':'Ảnh'} của ${esc(row.device_id)}" loading="lazy"><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${detections.map(d=>`<rect class="ai-box" data-class="${esc(d.pest_code)}" x="${d.x_min*width}" y="${d.y_min*height}" width="${(d.x_max-d.x_min)*width}" height="${(d.y_max-d.y_min)*height}" fill="none"/>`).join('')}</svg></div>`;
+ return `<div class="image-preview"><img src="${mediaPath(row.id,Boolean(row.deleted_at))}" alt="${row.source==='hardware'?'Ảnh camera':'Ảnh'} của ${esc(row.device_id)}" loading="lazy"><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${detections.map(d=>aiAnnotationMarkup(d,width,height,true)).join('')}</svg></div>`;
 }
 
 let imageLoadVersion=0,imageSelectionMode=false,imageDeleteBusy=false;
@@ -480,13 +492,9 @@ function renderAiResult(panel,{width,height,detections,model_version,truncated})
   const {pest_code:code,x_min,y_min,x_max,y_max}=detection;
   if(!Object.hasOwn(counts,code)||![x_min,y_min,x_max,y_max].every(n=>Number.isFinite(n)&&n>=0&&n<=1)||x_max<=x_min||y_max<=y_min)continue;
   counts[code]++;
-  const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
-  const attributes={x:x_min*width,y:y_min*height,width:(x_max-x_min)*width,height:(y_max-y_min)*height,class:'ai-box','data-class':code};
-  for(const [name,value] of Object.entries(attributes))rect.setAttribute(name,value);
-  const title=document.createElementNS('http://www.w3.org/2000/svg','title');
-  title.textContent=`#${boxes.length+1} · ${aiSpecies[code]} · điểm model ${number(detection.confidence,2)}`;
-  rect.append(title);
-  boxes.push(rect);
+  const group=document.createElementNS('http://www.w3.org/2000/svg','g');
+  group.innerHTML=aiAnnotationMarkup(detection,width,height);
+  boxes.push(group);
  }
  const overlay=panel.querySelector('.ai-overlay');
  overlay.setAttribute('viewBox',`0 0 ${width} ${height}`);
@@ -612,9 +620,10 @@ async function downloadProcessedPhoto(panel,result){
  const canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
  const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);ctx.lineWidth=Math.max(2,canvas.width/400);ctx.font=`${Math.max(12,canvas.width/65)}px Arial`;
  for(const d of result.detections){
-  const x=d.x_min*canvas.width,y=d.y_min*canvas.height,w=(d.x_max-d.x_min)*canvas.width,h=(d.y_max-d.y_min)*canvas.height;
-  ctx.strokeStyle=d.pest_code==='unknown'?'#e3339e':'#1475e8';ctx.fillStyle=ctx.strokeStyle;ctx.strokeRect(x,y,w,h);
-  ctx.fillText(d.pest_code==='unknown'?'Côn trùng':aiSpecies[d.pest_code],x,Math.max(16,y-4));
+  const a=aiAnnotationLayout(d,canvas.width,canvas.height);
+  ctx.strokeStyle=a.code==='unknown'?'#a52368':'#194bc4';ctx.fillStyle=ctx.strokeStyle;ctx.strokeRect(a.x,a.y,a.w,a.h);
+  ctx.fillRect(a.labelX,a.labelY,a.labelWidth,a.labelHeight);ctx.fillStyle='#fff';ctx.font=`600 ${a.font}px Arial`;
+  ctx.fillText(a.name,a.labelX+a.padding,a.labelY+a.font*1.08);
  }
  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.92));if(!blob)throw new Error('Chưa xuất được ảnh.');
  const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='PTIT-anh-da-xu-ly.jpg';link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
