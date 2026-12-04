@@ -103,6 +103,8 @@ Bản web hiện dùng YOLOv8 P2 phát hiện côn trùng + model sáu loài, ch
 
 **Ngưỡng gợi ý loài cập nhật 10/11/2026 (v3):** điểm loài từ 0,50 và chênh lệch với loài đứng thứ hai từ 0,10 (trước đây 0,70/0,15). Ngưỡng phát hiện côn trùng giữ 0,075. Đây là điều chỉnh tăng độ nhạy theo yêu cầu, chưa được đánh giá lại độ chính xác thực địa; có thể gọi nhầm tên loài nhiều hơn. Bấm **Phân tích lại** để áp dụng cho ảnh đã lưu.
 
+**Cập nhật 04/12/2026 (v4):** điểm gợi ý loài từ **0,25**, chênh lệch hai loài từ **0,03**; phát hiện côn trùng giữ 0,075. Trên ba ảnh mẫu `cn_01/os_01/pl_01`, chạy ONNX WASM cùng bộ giải mã/gộp khung của web (tiền xử lý Pillow bilinear), số đối tượng có tên tăng **9→22 / 7→18 / 4→5** so với v3. Đây là số dự đoán, không phải số nhận diện đúng; chưa đánh giá precision/recall loài trên bộ ảnh có nhãn. Model chỉ hỗ trợ sáu loài đã học và có thể gọi nhầm nhiều hơn ở ngưỡng nhạy này. Ảnh đã lưu cần bấm **Phân tích lại**; không tự chạy lại toàn bộ ảnh cũ.
+
 Model YOLOv8 sáu loài có bộ chạy Python riêng trong `scripts/run_trap_inference.py`. Tạo môi trường AI riêng, cài `requirements-trap-ai.txt`, rồi chạy:
 
 ~~~powershell

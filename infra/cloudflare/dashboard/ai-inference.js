@@ -18,8 +18,8 @@ async function models(){
   const validFile=value=>typeof value==='string'&&/^model-[a-f0-9]{12}\.onnx$/.test(value);
   if(!validFile(config.insect_model)||!validFile(config.species_model)||
     !Number.isFinite(config.insect_threshold)||config.insect_threshold<.05||config.insect_threshold>.95||
-    !Number.isFinite(config.species_threshold)||config.species_threshold<.5||config.species_threshold>.95||
-    !Number.isFinite(config.species_margin)||config.species_margin<.1||config.species_margin>1||
+    !Number.isFinite(config.species_threshold)||config.species_threshold<.25||config.species_threshold>.95||
+    !Number.isFinite(config.species_margin)||config.species_margin<.03||config.species_margin>1||
     config.classes?.join('|')!==Core.classes.join('|')){
     throw new InferenceError('Cấu hình AI không hợp lệ.');
   }
