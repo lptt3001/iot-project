@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="vi">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#244c3d"><title>PTIT Garden · Vườn thông minh</title><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/accounts.css"><link rel="stylesheet" href="/static/plant-health.css"><script src="/static/plant-knowledge.js" defer></script><script src="/static/app.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#244c3d"><title>PTIT Garden · Vườn thông minh</title><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/accounts.css"><link rel="stylesheet" href="/static/plant-health.css"><link rel="stylesheet" href="/pwa.css"><script src="/static/plant-knowledge.js" defer></script><script src="/static/app.js" defer></script><script src="/pwa.js" defer></script></head>
 <body>
 <svg class="icon-defs" aria-hidden="true"><defs>
 <symbol id="leaf" viewBox="0 0 24 24"><path d="M20 4C9 2 3 8 5 15c6 4 14 0 15-11Z"/><path d="m4 21 11-12"/></symbol>
@@ -26,6 +26,9 @@
  <a href="#devices" data-page="devices"><svg><use href="#signal"/></svg>Trạm & cảm biến</a>
  <a href="#images" data-page="images"><svg><use href="#camera"/></svg>Camera & nhận diện</a>
  <a href="#alerts" data-page="alerts"><svg><use href="#bell"/></svg>Cảnh báo<span id="nav-alerts" class="count">0</span></a>
+ <a href="#irrigation" data-page="irrigation"><svg><use href="#drop"/></svg>Tưới tiêu</a>
+ <a href="#spray" data-page="spray" aria-label="Phòng trừ sâu hại"><svg><use href="#leaf"/></svg>Phòng trừ sâu hại</a>
+ <a href="#mobile" data-page="mobile" aria-label="Ứng dụng và thông báo"><svg><use href="#sliders"/></svg>Ứng dụng</a>
  <a href="#simulation" data-page="simulation" data-local-only><svg><use href="#play"/></svg>Phòng mô phỏng</a>
  <a href="#settings" data-page="settings"><svg><use href="#sliders"/></svg>Telegram & thiết lập</a>
  <a href="#accounts" data-page="accounts" aria-label="Duyệt tài khoản" title="Duyệt tài khoản" hidden><svg aria-hidden="true"><use href="#users"/></svg>Duyệt tài khoản</a>
@@ -35,6 +38,31 @@
 <div class="main-wrap"><header class="topbar"><div class="breadcrumb">Không gian làm việc <span>/</span> <strong id="breadcrumb">Tổng quan</strong></div><div class="top-actions"><span id="connection" class="status muted"><i></i>Đang kết nối</span><button class="icon-button" id="notifications-button" title="Thông báo" aria-label="Mở thông báo"><svg><use href="#bell"/></svg><span id="unread-dot" hidden></span></button><button class="icon-button" id="logout-button" type="button" title="Đăng xuất" aria-label="Đăng xuất" hidden><svg aria-hidden="true"><use href="#logout"/></svg></button><span class="avatar small">PT</span></div></header>
 <main>
 <div id="error-banner" class="error-banner" hidden role="alert"></div>
+<section id="page-irrigation" class="page garden-pump" hidden>
+ <div class="page-heading"><div><h1>Tưới tiêu</h1><p class="subtitle">Theo dõi số đo đất và điều khiển bơm tưới theo thời lượng.</p></div></div>
+ <article class="card pump-panel" data-pump="irrigation">
+  <div class="card-heading"><div><h2>Bơm tưới</h2><p data-soil>Đang đọc cảm biến đất…</p></div><span data-controller>Đang kiểm tra</span></div>
+  <p class="pump-state" role="status"></p>
+  <form data-dashboard-admin hidden><label>Thời lượng tưới (giây)<input name="seconds" type="number" min="1" max="30" value="5" required></label><div class="actions"><button class="button" type="submit">Bắt đầu tưới</button><button class="button secondary" type="button" data-stop>Dừng tưới</button></div></form>
+ </article>
+ <article class="card pump-history"><h2>Lịch sử tưới</h2><ul data-history="irrigation"></ul></article>
+</section>
+<section id="page-spray" class="page garden-pump" hidden>
+ <div class="page-heading"><div><h1>Phòng trừ sâu hại</h1><p class="subtitle">Xem cảnh báo và điều khiển mẫu phun nước theo yêu cầu.</p></div><a class="button secondary" href="#alerts">Xem cảnh báo</a></div>
+ <article class="card pump-panel" data-pump="spray">
+  <div class="card-heading"><div><h2>Bơm phun</h2><p>Kiểm tra khu vực trước khi vận hành mẫu.</p></div><span data-controller>Đang kiểm tra</span></div>
+  <p class="pump-state" role="status"></p>
+  <form data-dashboard-admin hidden><label>Thời lượng phun (giây)<input name="seconds" type="number" min="1" max="30" value="5" required></label><label class="check-row"><input name="confirmed" type="checkbox" required> Tôi đã kiểm tra khu vực và dùng nước sạch để demo.</label><div class="actions"><button class="button" type="submit">Bắt đầu phun thử</button><button class="button secondary" type="button" data-stop>Dừng phun</button></div></form>
+ </article>
+ <article class="card pump-history"><h2>Lịch sử phun</h2><ul data-history="spray"></ul></article>
+</section>
+<section id="page-mobile" class="page" hidden>
+ <div class="page-heading"><div><h1>Ứng dụng &amp; thông báo</h1><p class="subtitle">Cài PTIT Garden và quản lý cảnh báo trên thiết bị này.</p></div></div>
+ <div class="two-columns">
+  <article class="card pwa-panel"><h2>Cài PTIT Garden</h2><p><strong>Android</strong> · Tải APK thử nghiệm cho máy ARM64 hoặc cài bản web từ menu Chrome.</p><p><strong>iPhone</strong> · Trong Safari, chọn Chia sẻ → Thêm vào màn hình chính. Mở PTIT Garden từ biểu tượng vừa thêm để bật thông báo (iOS 16.4 trở lên).</p><div class="actions"><a class="button" href="https://github.com/lptt3001/iot-project/releases/download/android-v0.1.0-demo/PTIT-Garden-0.1.0-Android-ARM64.apk">Tải app Android (.apk)</a><button class="button secondary" id="pwa-install" hidden>Cài bản web</button></div></article>
+  <article class="card pwa-panel"><h2>Thông báo trên thiết bị này</h2><p id="push-status" role="status">Đang kiểm tra…</p><div class="actions"><button class="button" id="push-enable" disabled>Bật thông báo</button><button class="button secondary" id="push-test" disabled>Gửi thử</button><button class="button secondary" id="push-disable" disabled>Tắt</button></div></article>
+ </div>
+</section>
 <section id="page-overview" class="page">
  <div class="page-heading"><div><p class="eyebrow">VƯỜN THỬ NGHIỆM PTIT</p><h1>Một góc nhìn, cả khu vườn.</h1><p class="subtitle">Theo dõi môi trường và phát hiện nguy cơ theo thời gian thực.</p></div><button class="button secondary export"><svg><use href="#download"/></svg>Xuất dữ liệu</button></div>
  <div class="hero"><div><span class="hero-label"><span class="dot"></span> VƯỜN ĐANG ĐƯỢC THEO DÕI</span><h2 id="hero-title">Đang kết nối khu vườn của bạn</h2><p id="hero-description">Dữ liệu từ hai trạm mô phỏng sẽ xuất hiện tại đây.</p><a href="#simulation" class="hero-link">Khám phá phòng mô phỏng <svg><use href="#arrow"/></svg></a></div><div class="hero-art" aria-hidden="true"><div class="sun"></div><div class="plant p1"><i></i><b></b><em></em></div><div class="plant p2"><i></i><b></b><em></em></div><div class="plant p3"><i></i><b></b><em></em></div><div class="ground"></div><span class="art-label">GROW WITH INSIGHT</span></div></div>
@@ -123,4 +151,5 @@
 <dialog id="notifications-dialog"><button class="dialog-close" aria-label="Đóng">×</button><h2>Hộp thư khu vườn</h2><p>Thông báo cục bộ từ các luật cảnh báo</p><button class="button secondary" id="read-all" data-dashboard-admin>Đánh dấu đã đọc</button><div id="notification-list"></div></dialog>
 <div id="toast" role="status" hidden></div>
 <dialog id="telegram-recipients-dialog" aria-labelledby="telegram-list-heading"><button class="dialog-close" aria-label="Đóng danh sách Telegram">×</button><h2 id="telegram-list-heading">Danh sách người kết nối Telegram</h2><p id="telegram-list-summary"></p><div class="actions"><button id="telegram-list-refresh" class="button secondary" type="button">Làm mới danh sách</button><a id="telegram-current-bot" class="button secondary" target="_blank" rel="noopener noreferrer" hidden>Mở bot Telegram ↗</a></div><div id="telegram-recipient-list"></div><p id="telegram-test-status" role="status"></p></dialog>
+<dialog id="push-alert"><button class="dialog-close" type="button" aria-label="Đóng">×</button><h2></h2><p></p><time></time></dialog>
 </body></html>

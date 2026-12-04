@@ -1,5 +1,21 @@
 Cloudflare uses its own dashboard overrides and AI assets. Docker keeps `app/static`.
 
+## PWA, Web Push và bộ điều khiển tưới / phun
+
+1. Trong `infra/cloudflare`, chạy `npm ci`. Từ thư mục gốc chạy `python scripts/build_cloudflare_assets.py`. Trên D1, áp dụng `pwa.sql` sau các schema hiện có. Ví dụ, khi Wrangler đã nhận đúng cấu hình và tài khoản: `wrangler d1 execute ptit-garden --remote --file=pwa.sql`. Migration thêm bảng, có thể chạy lại.
+2. Tạo một cặp khóa VAPID bằng `npx web-push generate-vapid-keys --json` ở môi trường riêng. Cài ba biến bằng `wrangler secret put` cho từng tên `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` và `VAPID_SUBJECT` (địa chỉ liên hệ thật dạng `mailto:…`). Giữ cặp khóa khi cập nhật ứng dụng để các đăng ký cũ tiếp tục nhận tin. Triển khai Worker với ID D1 thực và `wrangler deploy --keep-vars`.
+3. Android mở URL HTTPS trong Chrome và chọn **Cài đặt ứng dụng**. Trên iPhone iOS 16.4 trở lên, mở Safari, chọn **Chia sẻ → Thêm vào màn hình chính**, rồi mở từ biểu tượng PTIT Garden. Đăng nhập, vào **Ứng dụng & thông báo → Bật thông báo → Gửi thử**. Kiểm tra khi đưa app về nền. Với cảnh báo thật từ cảm biến hoặc AI, bấm vào push để mở chi tiết. D1 là nơi lưu lịch sử cảnh báo. Push chỉ mang thông tin chung trên màn hình khóa. Kênh Telegram hiện tại vẫn hoạt động trong giai đoạn kiểm tra Web Push.
+4. Cài `PUMP_DEVICE_TOKEN` riêng trên Worker. Mở sketch `firmware/ptit_pump_controller/ptit_pump_controller.ino` cho một **ESP32 DevKit riêng**, với Arduino ESP32 và ArduinoJson 7. Sao chép `pump_config.example.h` thành `pump_config.h`, cấu hình Wi-Fi, URL Worker, token tương ứng và CA TLS tin cậy. Kiểm tra trên LED hoặc đầu vào điều khiển chủ động mức cao trước, rồi tích hợp bơm nguồn riêng qua mạch điều khiển phù hợp. Giữ mức tắt ở đầu vào khi ESP32 reset hoặc mất nguồn. Hai chân mặc định là ví dụ cho DevKit, không dùng sơ đồ chân đó cho ESP32-CAM.
+5. Mở **Tưới tiêu** hoặc **Phun phòng trừ sâu** bằng admin. Chọn thời lượng, xác nhận nếu phun thử, bắt đầu và thử nút dừng. Firmware dùng giới hạn cứng 30 giây và tắt đầu ra độc lập với vòng chờ mạng. Mỗi lần chỉ có một lệnh hoạt động. Đối chiếu đầu ra thực tế với lịch sử, sau đó thử ngắt Wi-Fi trong lần chạy với nước sạch. Trạng thái trong app là phản hồi từ firmware. Muốn xác minh lưu lượng nước cần cảm biến riêng.
+
+Các chức năng bản mẫu gồm tưới theo thời lượng do admin đặt, phun nước thử có xác nhận, dừng và xem lịch sử riêng. Mục Tưới tiêu hiển thị ADC đất của trạm. Mục Phun dẫn đến danh sách cảnh báo để người vận hành kiểm tra trước khi ra lệnh. Hai chức năng dùng API/đăng nhập hiện tại và các bảng bổ sung trong D1. Worker gửi tin thử ngay, xử lý cảnh báo cảm biến và ảnh khi có dữ liệu mới, và gửi lại theo cron hiện có nếu cần.
+
+## Thông báo FCM trên Android
+
+App Android có package `vn.edu.ptit.ptit_garden` trong dự án Firebase `ptit-garden-39daa`. Trên D1, áp dụng `mobile-push.sql` sau khi đã có view `garden_alerts`. Worker cần các secret `FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL` và `FCM_PRIVATE_KEY` của tài khoản dịch vụ có vai trò Firebase Cloud Messaging API Admin. Khóa riêng chỉ dùng ở Worker. App Android dùng cấu hình SDK trong `mobile/android/app/google-services.json`.
+
+Worker gửi thông báo qua FCM HTTP v1. Thiết bị phải đăng ký mã nhận sau khi đăng nhập và cấp quyền. Nút **Gửi thử** báo kết quả tiếp nhận từ FCM. Các cảnh báo mới trong `garden_alerts` có hàng đợi riêng cho từng thiết bị và mang mã cảnh báo để app mở đúng chi tiết sau khi bấm thông báo.
+
 From the project root, run `python scripts/build_cloudflare_assets.py` before deploying with Wrangler from this directory. Set the real D1 database ID in your private deployment configuration; retain all existing secrets with `wrangler deploy --keep-vars`.
 
 For an existing database, check `PRAGMA table_info(images)` and run `image-uploads.sql` once if `source` is missing. Fresh databases use `schema.sql` directly.

@@ -85,7 +85,13 @@ for (const form of [loginForm, registerForm]) {
         return;
       }
       if (!registering && response.ok && result?.ok) {
-        window.location.replace('/' + window.location.hash);
+        const alertId = new URL(location.href).searchParams.get('alert');
+        const target = new URL('/' + location.hash, location.origin);
+        if (alertId && /^[a-zA-Z0-9-]{1,100}$/.test(alertId)) {
+          target.searchParams.set('alert', alertId);
+          target.hash = 'alerts';
+        }
+        location.replace(target);
         return;
       }
 

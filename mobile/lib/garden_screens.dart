@@ -1,0 +1,891 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'garden_api.dart';
+
+String errorText(Object error) => error is GardenException
+    ? error.message
+    : 'Có lỗi xảy ra. Vui lòng thử lại.';
+
+String timeLabel(Object? value) {
+  final timestamp = value is num
+      ? DateTime.fromMillisecondsSinceEpoch(value.toInt())
+      : value is String
+      ? DateTime.tryParse(value)?.toLocal()
+      : null;
+  if (timestamp == null) return 'Chưa có dữ liệu';
+  String pad(int number) => number.toString().padLeft(2, '0');
+  return '${pad(timestamp.hour)}:${pad(timestamp.minute)} · '
+      '${pad(timestamp.day)}/${pad(timestamp.month)}/${timestamp.year}';
+}
+
+class ErrorPanel extends StatelessWidget {
+  const ErrorPanel({super.key, required this.message, required this.retry});
+  final String message;
+  final VoidCallback retry;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(20),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(message, textAlign: TextAlign.center),
+        const SizedBox(height: 8),
+        OutlinedButton(onPressed: retry, child: const Text('Thử lại')),
+      ],
+    ),
+  );
+}
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key, required this.signIn});
+  final Future<void> Function(String username, String password) signIn;
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  String? _error;
+  bool _busy = false;
+  bool _obscure = true;
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    final username = _username.text.trim();
+    final password = _password.text;
+    if (username.isEmpty || password.isEmpty) {
+      setState(() => _error = 'Nhập tên đăng nhập và mật khẩu.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.signIn(username, password);
+    } catch (error) {
+      if (mounted) setState(() => _error = errorText(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: AutofillGroup(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Icon(
+                    Icons.eco_outlined,
+                    size: 52,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'PTIT Garden',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  const SizedBox(height: 28),
+                  TextField(
+                    controller: _username,
+                    enabled: !_busy,
+                    autofillHints: const [AutofillHints.username],
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'Tên đăng nhập',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _password,
+                    enabled: !_busy,
+                    obscureText: _obscure,
+                    autofillHints: const [AutofillHints.password],
+                    onSubmitted: (_) => _submit(),
+                    decoration: InputDecoration(
+                      labelText: 'Mật khẩu',
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscure ? Icons.visibility : Icons.visibility_off,
+                        ),
+                        tooltip: _obscure ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
+                        onPressed: () => setState(() => _obscure = !_obscure),
+                      ),
+                    ),
+                  ),
+                  if (_error case final error?) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      error,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  FilledButton(
+                    onPressed: _busy ? null : _submit,
+                    child: Text(_busy ? 'Đang đăng nhập…' : 'Đăng nhập'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class Overview extends StatefulWidget {
+  const Overview({
+    super.key,
+    required this.api,
+    required this.initial,
+    required this.showAlert,
+    required this.pushPanel,
+  });
+  final GardenApi api;
+  final Json initial;
+  final ValueChanged<String> showAlert;
+  final Widget pushPanel;
+
+  @override
+  State<Overview> createState() => _OverviewState();
+}
+
+class _OverviewState extends State<Overview> {
+  late Json _data = widget.initial;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_reload());
+  }
+
+  Future<void> _reload() async {
+    try {
+      final data = await widget.api.get('/api/dashboard');
+      if (mounted) {
+        setState(() {
+          _data = data;
+          _error = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = errorText(error));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final station = rows(_data['devices']).firstOrNull ?? {};
+    final stats = object(_data['totals']);
+    final account = object(_data['account']);
+    final alerts = rows(_data['alerts']);
+    final measurements = [
+      ('Nhiệt độ', station['temperature_c'], '°C'),
+      ('Độ ẩm không khí', station['air_humidity_pct'], '%'),
+      ('Độ ẩm đất', station['soil_moisture_pct'], '%'),
+      ('ADC đất', station['soil_raw'], ''),
+    ];
+    return RefreshIndicator(
+      onRefresh: _reload,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (_error case final error?)
+            ErrorPanel(message: error, retry: _reload),
+          Text(
+            object(_data['farm'])['name']?.toString() ?? 'PTIT Garden',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          Text(
+            '${account['username'] ?? ''} · ${account['role'] == 'admin' ? 'Quản trị viên' : 'Thành viên'}',
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: Icon(
+                station['online'] == true ? Icons.sensors : Icons.sensors_off,
+              ),
+              title: Text(
+                '${station['name'] ?? 'Trạm 01'} · ${station['online'] == true ? 'Đang kết nối' : 'Ngoại tuyến'}',
+              ),
+              subtitle: Text(timeLabel(station['observed_at'])),
+            ),
+          ),
+          for (final (label, value, unit) in measurements)
+            ListTile(
+              title: Text(label),
+              trailing: Text(value == null ? '—' : '$value $unit'.trim()),
+            ),
+          ListTile(
+            leading: const Icon(Icons.warning_amber),
+            title: const Text('Cảnh báo chưa xác nhận'),
+            trailing: Text(
+              '${stats['open_alerts'] ?? 0}${stats['open_alerts_truncated'] == true ? '+' : ''}',
+            ),
+          ),
+          if (alerts.isNotEmpty) ...[
+            const Divider(),
+            Text(
+              'Cảnh báo gần đây',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            for (final alert in alerts)
+              AlertTile(alert: alert, showAlert: widget.showAlert),
+          ],
+          widget.pushPanel,
+        ],
+      ),
+    );
+  }
+}
+
+class AlertTile extends StatelessWidget {
+  const AlertTile({super.key, required this.alert, required this.showAlert});
+  final Json alert;
+  final ValueChanged<String> showAlert;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    leading: const Icon(Icons.warning_amber),
+    title: Text(alert['title']?.toString() ?? 'Cảnh báo'),
+    subtitle: Text(timeLabel(alert['triggered_at'])),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: alert['id'] is String
+        ? () => showAlert(alert['id'] as String)
+        : null,
+  );
+}
+
+class AlertList extends StatefulWidget {
+  const AlertList({super.key, required this.api, required this.showAlert});
+  final GardenApi api;
+  final ValueChanged<String> showAlert;
+
+  @override
+  State<AlertList> createState() => _AlertListState();
+}
+
+class _AlertListState extends State<AlertList> {
+  static const _limit = 30;
+  List<Json> _alerts = [];
+  String _filter = 'all';
+  String? _error;
+  bool _busy = false;
+  int _total = 0;
+  int _request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load({bool more = false}) async {
+    final request = ++_request;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final data = await widget.api.get(
+        '/api/alerts',
+        query: {
+          'state': _filter,
+          'limit': '$_limit',
+          'offset': '${more ? _alerts.length : 0}',
+        },
+      );
+      if (!mounted || request != _request) return;
+      setState(() {
+        final fetched = rows(data['rows']);
+        _alerts = more ? [..._alerts, ...fetched] : fetched;
+        _total = data['total'] as int? ?? _alerts.length;
+      });
+    } catch (error) {
+      if (mounted && request == _request) {
+        setState(() => _error = errorText(error));
+      }
+    } finally {
+      if (mounted && request == _request) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => RefreshIndicator(
+    onRefresh: _load,
+    child: ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      children: [
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final (value, label) in [
+              ('all', 'Tất cả'),
+              ('open', 'Chưa xác nhận'),
+              ('ack', 'Đã xác nhận'),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: _filter == value,
+                onSelected: (_) {
+                  if (_filter == value) return;
+                  setState(() {
+                    _filter = value;
+                    _alerts = [];
+                    _total = 0;
+                  });
+                  unawaited(_load());
+                },
+              ),
+          ],
+        ),
+        if (_error case final error?) ErrorPanel(message: error, retry: _load),
+        if (!_busy && _error == null && _alerts.isEmpty)
+          const ListTile(title: Text('Không có cảnh báo trong mục này.')),
+        for (final alert in _alerts)
+          AlertTile(alert: alert, showAlert: widget.showAlert),
+        if (_busy) const LinearProgressIndicator(),
+        if (!_busy && _error == null && _alerts.length < _total)
+          OutlinedButton(
+            onPressed: () => _load(more: true),
+            child: const Text('Tải thêm'),
+          ),
+      ],
+    ),
+  );
+}
+
+class AlertDetail extends StatefulWidget {
+  const AlertDetail({
+    super.key,
+    required this.api,
+    required this.id,
+    this.initialDecision,
+  });
+  final GardenApi api;
+  final String id;
+  final String? initialDecision;
+
+  @override
+  State<AlertDetail> createState() => _AlertDetailState();
+}
+
+class _AlertDetailState extends State<AlertDetail> {
+  late Future<Json> _alert = _load();
+  var _busy = false;
+  var _handledInitial = false;
+  String get _sprayPath =>
+      '/api/alerts/${Uri.encodeComponent(widget.id)}/spray';
+
+  Future<Json> _load() async {
+    final alert = await widget.api.get(
+      '/api/alerts/${Uri.encodeComponent(widget.id)}',
+    );
+    if (alert['kind'] == 'pest') {
+      final Json spray;
+      try {
+        spray = await widget.api.get(_sprayPath);
+      } on GardenException catch (error) {
+        if (error.status == 404) return alert;
+        rethrow;
+      }
+      alert['spray'] = spray;
+      if (spray['image_id'] case final String imageId) {
+        try {
+          alert['image'] = await widget.api.image(imageId);
+        } catch (_) {
+          // The alert can still be read if the photo has been removed.
+        }
+      }
+    }
+    return alert;
+  }
+
+  Future<void> _decide(String decision, int seconds) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final approve = decision == 'approve';
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(approve ? 'Chấp nhận phun thử?' : 'Từ chối phun?'),
+          content: Text(
+            approve
+                ? 'Xác nhận khu vực đã được kiểm tra và bình chứa nước sạch. Bơm sẽ phun thử $seconds giây.'
+                : 'Quyết định sẽ được lưu vào cảnh báo này.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(approve ? 'Xác nhận phun nước' : 'Xác nhận từ chối'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      await widget.api.json(
+        'POST',
+        _sprayPath,
+        body: {'decision': decision, if (approve) 'water_confirmed': true},
+      );
+      if (mounted) setState(() => _alert = _load());
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorText(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Chi tiết cảnh báo')),
+    body: FutureBuilder<Json>(
+      future: _alert,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Center(
+            child: ErrorPanel(
+              message: errorText(snapshot.error!),
+              retry: () => setState(() => _alert = _load()),
+            ),
+          );
+        }
+        final alert = snapshot.requireData;
+        final spray = object(alert['spray']);
+        final decision = spray['decision'];
+        final seconds = (spray['seconds'] as int?) ?? 5;
+        final canDecide = spray['can_manage'] == true && decision == null;
+        final eligible = spray['eligible'] == 1;
+        final selected = widget.initialDecision;
+        if (!_handledInitial && selected != null) {
+          _handledInitial = true;
+          if (canDecide && (selected == 'reject' || eligible)) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) unawaited(_decide(selected, seconds));
+            });
+          }
+        }
+        return ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(
+              alert['title']?.toString() ?? 'Cảnh báo',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 8),
+            Text(timeLabel(alert['triggered_at'])),
+            const SizedBox(height: 16),
+            SelectableText(
+              alert['message']?.toString() ?? 'Không có nội dung.',
+            ),
+            if (alert['image'] case final Uint8List bytes)
+              Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Image.memory(
+                  bytes,
+                  fit: BoxFit.contain,
+                  semanticLabel: 'Ảnh của cảnh báo',
+                ),
+              ),
+            if (spray.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text(switch (decision) {
+                'approved' => 'Đã chấp nhận phun thử',
+                'rejected' => 'Đã từ chối phun',
+                'automatic' => 'Đã tạo lệnh phun tự động',
+                _ =>
+                  eligible
+                      ? 'Đang chờ quyết định'
+                      : 'Cảnh báo đã hết thời hạn phun thử hoặc ảnh không còn.',
+              }),
+              if (spray['run_state'] case final String runState)
+                Text(
+                  'Thiết bị: ${switch (runState) {
+                    'completed' => 'Hoàn thành',
+                    'running' => 'Đang chạy',
+                    'stopped' => 'Đã dừng',
+                    'stopping' => 'Đang dừng',
+                    'expired' => 'Hết hạn',
+                    _ => 'Đang chờ',
+                  }}',
+                ),
+              if (canDecide)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilledButton(
+                      onPressed: _busy || !eligible
+                          ? null
+                          : () => _decide('approve', seconds),
+                      child: const Text('Chấp nhận phun'),
+                    ),
+                    OutlinedButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _decide('reject', seconds),
+                      child: const Text('Từ chối phun'),
+                    ),
+                  ],
+                ),
+              if (spray['run_state'] != null)
+                OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() => _alert = _load()),
+                  child: const Text('Cập nhật trạng thái'),
+                ),
+            ],
+          ],
+        );
+      },
+    ),
+  );
+}
+
+class SprayAutomation extends StatefulWidget {
+  const SprayAutomation({super.key, required this.api});
+  final GardenApi api;
+
+  @override
+  State<SprayAutomation> createState() => _SprayAutomationState();
+}
+
+class _SprayAutomationState extends State<SprayAutomation> {
+  static const _path = '/api/spray/settings';
+  late Future<Json> _settings = widget.api.get(_path);
+  var _saving = false;
+
+  Future<void> _setAutomatic(bool enabled, Json config) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      if (enabled) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Bật phun nước tự động?'),
+            content: Text(
+              'Chỉ dùng nước sạch. Bộ phun chạy ${config['seconds']} giây khi có cảnh báo sâu hại mới đủ điều kiện. Khoảng nghỉ tối thiểu ${config['cooldown_minutes']} phút.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Hủy'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('Bật tự động'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+      }
+      final result = await widget.api.json(
+        'PUT',
+        _path,
+        body: {'automatic': enabled, if (enabled) 'water_confirmed': true},
+      );
+      if (mounted) setState(() => _settings = Future.value(result));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorText(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Json>(
+    future: _settings,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        if (snapshot.error case GardenException(status: 404)) {
+          return const SizedBox.shrink();
+        }
+        return ErrorPanel(
+          message: errorText(snapshot.error!),
+          retry: () => setState(() => _settings = widget.api.get(_path)),
+        );
+      }
+      if (!snapshot.hasData) return const LinearProgressIndicator();
+      final config = snapshot.requireData;
+      final enabled = config['automatic'] == true;
+      final available = config['available'] == true;
+      return Card(
+        child: SwitchListTile(
+          title: const Text('Phun nước tự động'),
+          subtitle: Text(
+            available
+                ? 'Mỗi lượt ${config['seconds']} giây · Nghỉ tối thiểu ${config['cooldown_minutes']} phút'
+                : 'Máy chủ chưa mở chế độ phun nước thử.',
+          ),
+          value: enabled,
+          onChanged: _saving || (!available && !enabled)
+              ? null
+              : (value) => _setAutomatic(value, config),
+        ),
+      );
+    },
+  );
+}
+
+class PumpScreen extends StatefulWidget {
+  const PumpScreen({
+    super.key,
+    required this.api,
+    required this.spray,
+    required this.isAdmin,
+  });
+  final GardenApi api;
+  final bool spray;
+  final bool isAdmin;
+
+  @override
+  State<PumpScreen> createState() => _PumpScreenState();
+}
+
+class _PumpScreenState extends State<PumpScreen> {
+  static const _active = {'queued', 'claimed', 'running', 'stopping'};
+  static const _status = {
+    'queued': 'Đang chờ',
+    'claimed': 'Thiết bị đã nhận',
+    'running': 'Đang chạy',
+    'stopping': 'Đang dừng',
+    'stopped': 'Đã dừng',
+    'completed': 'Hoàn tất',
+    'expired': 'Hết hạn',
+  };
+  final _seconds = TextEditingController(text: '5');
+  Timer? _timer;
+  Json? _data;
+  String? _error;
+  bool _loading = false;
+  bool _sending = false;
+  bool _confirming = false;
+  int _commandRevision = 0;
+  String get _mode => widget.spray ? 'spray' : 'irrigation';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_reload());
+    _timer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_reload()),
+    );
+  }
+
+  Future<void> _reload() async {
+    if (_loading || _sending) return;
+    _loading = true;
+    final revision = _commandRevision;
+    try {
+      final value = await widget.api.get('/api/pumps');
+      if (mounted && !_sending && revision == _commandRevision) {
+        setState(() {
+          _data = value;
+          _error = null;
+        });
+      }
+    } catch (error) {
+      if (mounted && !_sending && revision == _commandRevision) {
+        setState(() => _error = errorText(error));
+      }
+    } finally {
+      _loading = false;
+    }
+  }
+
+  Future<void> _change(String action) async {
+    if (_sending || _confirming || !widget.isAdmin) return;
+    final seconds = int.tryParse(_seconds.text.trim());
+    if (action == 'start') {
+      if (seconds == null || seconds < 1 || seconds > 30) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Nhập thời lượng từ 1 đến 30 giây.')),
+        );
+        return;
+      }
+      if (widget.spray) {
+        _confirming = true;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Xác nhận phun thử'),
+            content: Text('Bật phun nước thử trong $seconds giây?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Hủy'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('Phun thử'),
+              ),
+            ],
+          ),
+        );
+        _confirming = false;
+        if (!mounted || confirmed != true) return;
+      }
+    }
+    _commandRevision++;
+    setState(() => _sending = true);
+    try {
+      final value = await widget.api.json(
+        'POST',
+        '/api/pumps/$_mode',
+        body: {
+          'action': action,
+          if (action == 'start') 'seconds': seconds,
+          if (action == 'start' && widget.spray) 'confirmed': true,
+        },
+      );
+      if (mounted) {
+        setState(() {
+          _data = value;
+          _error = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorText(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+    if (mounted) unawaited(_reload());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _seconds.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final history = rows(_data?[_mode]);
+    final all = [...rows(_data?['irrigation']), ...rows(_data?['spray'])];
+    final isActive = history.any((run) => _active.contains(run['state']));
+    final canStart =
+        _data?['online'] == true &&
+        _error == null &&
+        !all.any((run) => _active.contains(run['state']));
+    return RefreshIndicator(
+      onRefresh: _reload,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (widget.spray && widget.isAdmin) SprayAutomation(api: widget.api),
+          if (_error case final error?)
+            ErrorPanel(message: error, retry: _reload),
+          if (_data == null && _error == null) const LinearProgressIndicator(),
+          if (_data != null)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.sensors),
+                title: Text(
+                  _data?['online'] == true
+                      ? 'Bộ điều khiển đang kết nối'
+                      : 'Bộ điều khiển ngoại tuyến',
+                ),
+              ),
+            ),
+          if (widget.isAdmin) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _seconds,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Thời lượng (1–30 giây)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                FilledButton(
+                  onPressed: !_sending && canStart
+                      ? () => _change('start')
+                      : null,
+                  child: Text(widget.spray ? 'Phun thử' : 'Bắt đầu tưới'),
+                ),
+                OutlinedButton(
+                  onPressed: !_sending && isActive
+                      ? () => _change('stop')
+                      : null,
+                  child: const Text('Dừng'),
+                ),
+              ],
+            ),
+          ] else
+            const ListTile(
+              title: Text('Chỉ quản trị viên được điều khiển bơm.'),
+            ),
+          const SizedBox(height: 16),
+          Text('Lịch sử', style: Theme.of(context).textTheme.titleMedium),
+          if (_data != null && history.isEmpty)
+            const ListTile(title: Text('Chưa có lượt chạy.')),
+          for (final run in history)
+            ListTile(
+              title: Text(
+                '${_status[run['state']] ?? run['state']} · ${run['seconds']} giây',
+              ),
+              subtitle: Text(
+                '${timeLabel(run['requested_at'])} · ${run['requested_by'] ?? '—'}',
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

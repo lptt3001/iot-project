@@ -17,6 +17,10 @@ import {
 import { LedControlError, ledStatus, setLed, ledCommand, confirmLed } from "./led-control.js";
 import { setImageTrashed, cameraImageInsert, uploadedImageInsert } from "./image-library.js";
 import { StationStartupError, recordStationStartup, pruneStationStartups } from "./station-startups.js";
+import { readPumps, changePump, pollPumps } from "./pump-control.js";
+import { spraySettings, setSpraySettings, sprayDecision, decideSpray, runAutomaticSpray } from "./spray-policy.js";
+import { pushConfigured, pushAction, deliverGardenPush } from "./web-push.js";
+import { mobilePushConfigured, mobilePushAction, deliverMobileAlerts } from "./mobile-push.js";
 import { scheduleMorningCapture, automationStatus, analysisCapability, analysisPage, runAutomaticAnalysis } from './automation.js';
 import {PhotoAnalysisError,claimPhotoAnalysis,completePhotoAnalysis,failPhotoAnalysis} from './photo-analysis.js';
 import {evaluatePlantHealth,plantHealthStatus} from './plant-health.js';
@@ -79,6 +83,15 @@ const DASHBOARD_GETS = new Set([
   "/api/plant-health",
 ]);
 const AUTH_POSTS = new Set(["/api/login", "/api/logout", "/api/register"]);
+const PWA_ASSETS = new Set(["/manifest.webmanifest", "/sw.js", "/pwa.js", "/pwa.css",
+  "/icon-192.png", "/icon-512.png"]);
+const rejectRequest = (status, message) => new RequestError(status, message);
+function sendGardenPush(env) {
+  return deliverGardenPush(env).catch(error => console.error("Web Push delivery failed", error?.name));
+}
+function sendMobileAlerts(env) {
+  return deliverMobileAlerts(env).catch(error => console.error("FCM delivery failed", error?.name));
+}
 const REGISTRATIONS_PATH = "/api/admin/registrations";
 const trimImages = `DELETE FROM images WHERE image_id IN (
   SELECT image_id FROM (SELECT image_id FROM images WHERE deleted_at IS NULL
@@ -193,6 +206,8 @@ async function receiveTelemetry(request, env, ctx) {
     .bind(data.message_id.toLowerCase(), data.observed, now, JSON.stringify(data.measurements),
       data.battery_v ?? null, data.rssi_dbm ?? null);
   const result=await insert.run();
+  if (result.meta.changes > 0 && pushConfigured(env)) ctx.waitUntil(sendGardenPush(env));
+  if (result.meta.changes > 0 && mobilePushConfigured(env)) ctx.waitUntil(sendMobileAlerts(env));
   if(result.meta.changes>0&&await hasTelegramRecipients(env))ctx.waitUntil(enqueueDeliveries(db,now)
     .then(()=>flushDeliveries(env,fetch,{limit:5})).catch(error=>console.error('Telegram delivery failed',error?.name)));
   return json({ message_id: data.message_id, duplicate: result.meta.changes === 0 });
@@ -245,6 +260,7 @@ async function dashboardAsset(env, path, url) {
   for (const [key, value] of Object.entries(HEADERS)) headers.set(key, value);
   const revision = env.CF_VERSION_METADATA?.id;
   if (!path.endsWith(".html")) {
+    if (path === "/manifest.webmanifest") headers.set("Content-Type", "application/manifest+json");
     if ((revision && url.searchParams.get("v") === revision) || VERSIONED_AI_ASSET.test(path)) {
       headers.set("Cache-Control", "private, max-age=86400, immutable");
     }
@@ -254,7 +270,7 @@ async function dashboardAsset(env, path, url) {
   headers.delete("content-length");
   headers.delete("etag");
   const workers = path === "/index.html" ? " worker-src 'self';" : "";
-  headers.set("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self';${workers} frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
+  headers.set("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self';${workers} frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
   const page = new Response(asset.body, { headers });
   const rewriter = new HTMLRewriter();
   if (path === "/index.html") {
@@ -296,6 +312,68 @@ async function handle(request, env, ctx) {
     return Response.redirect(url, 308);
   }
   const { pathname } = url;
+  if (PWA_ASSETS.has(pathname) && request.method === "GET") return dashboardAsset(env, pathname, url);
+  if (pathname === `${DEVICE_PATH}/pumps/poll` && request.method === "POST") {
+    if (!env.PUMP_DEVICE_TOKEN) throw new RequestError(503, "Bộ điều khiển bơm chưa được cấu hình.");
+    await authenticateDevice(request, env.PUMP_DEVICE_TOKEN);
+    return json(await pollPumps(env.DB, await readSmallJson(request), rejectRequest));
+  }
+  if (pathname === "/api/mobile-push" || pathname === "/api/mobile-push/test") {
+    const account = await requireDashboardSession(request, env);
+    const method = request.method;
+    const allowed = pathname.endsWith("/test") ? ["POST"] : ["GET", "PUT", "DELETE"];
+    if (!allowed.includes(method)) {
+      throw new RequestError(405, "Phương thức không được hỗ trợ.", { Allow: allowed.join(", ") });
+    }
+    if (method !== "GET") verifyDashboardWrite(request, url);
+    const body = method === "GET" ? null : await readSmallJson(request);
+    return json(await mobilePushAction(env, account, method, body, rejectRequest));
+  }
+  const pumpRoute = /^\/api\/pumps(?:\/(irrigation|spray))?$/.exec(pathname);
+  const pushRoute = /^\/api\/push(?:\/(status|test))?$/.exec(pathname);
+  const alertDetail = /^\/api\/alerts\/([a-zA-Z0-9-]{1,100})$/.exec(pathname);
+  const sprayAlert = /^\/api\/alerts\/([a-zA-Z0-9-]{1,100})\/spray$/.exec(pathname);
+  if (sprayAlert || pathname === "/api/spray/settings") {
+    const account = await requireDashboardSession(request, env);
+    if (request.method === "GET") {
+      if (!sprayAlert) return json(await spraySettings(env, account));
+      const result = await sprayDecision(env, sprayAlert[1], account);
+      if (!result) throw new RequestError(404, "Không tìm thấy cảnh báo sâu hại.");
+      return json(result);
+    }
+    if (request.method !== (sprayAlert ? "POST" : "PUT")) {
+      throw new RequestError(405, "Phương thức không được hỗ trợ.");
+    }
+    verifyDashboardWrite(request, url);
+    if (account.role !== "admin") throw new RequestError(403, "Chỉ quản trị viên được điều khiển phun.");
+    const body = await readSmallJson(request);
+    return json(sprayAlert
+      ? await decideSpray(env, sprayAlert[1], account, body, rejectRequest)
+      : await setSpraySettings(env, account, body, rejectRequest));
+  }
+  if (pumpRoute || pushRoute || alertDetail) {
+    const account = await requireDashboardSession(request, env);
+    if (request.method === "GET" && pathname === "/api/pumps") return json(await readPumps(env.DB));
+    if (request.method === "GET" && pathname === "/api/push") {
+      return json({ publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null });
+    }
+    if (request.method === "GET" && alertDetail) {
+      const alert = await env.DB.prepare("SELECT id,title,message,triggered_at,kind FROM garden_alerts WHERE id=?")
+        .bind(alertDetail[1]).first();
+      if (!alert) throw new RequestError(404, "Cảnh báo không còn trong lịch sử.");
+      return json(alert);
+    }
+    const pushMethod = pushRoute && (request.method === "POST" ||
+      (pathname === "/api/push" && request.method === "DELETE"));
+    const pumpMethod = pumpRoute?.[1] && request.method === "POST";
+    if (!pushMethod && !pumpMethod) throw new RequestError(405, "Phương thức không được hỗ trợ.");
+    verifyDashboardWrite(request, url);
+    if (pumpMethod && account.role !== "admin") throw new RequestError(403, "Chỉ quản trị viên được điều khiển bơm.");
+    const body = await readSmallJson(request);
+    return json(pumpMethod
+      ? await changePump(env.DB, pumpRoute[1], body, account, rejectRequest)
+      : await pushAction(env, account, pushRoute[1] ?? request.method, body, rejectRequest));
+  }
   if (request.method === 'GET' && (pathname.startsWith('/internal/ai/') || AI_ASSET.test(pathname) || pathname === '/static/ai-inference.js' || pathname.startsWith('/media/'))) {
     const jobId = await analysisCapability(request,env.DB);
     if (jobId) {
@@ -403,7 +481,9 @@ async function handle(request, env, ctx) {
     account = await requireDashboardSession(request, env);
   } catch (error) {
     if (pathname === "/" && error instanceof DashboardAuthError && error.status === 401) {
-      return new Response(null, { status: 302, headers: { ...HEADERS, Location: "/login" } });
+      const id = url.searchParams.get("alert");
+      const location = id && /^[a-zA-Z0-9-]{1,100}$/.test(id) ? `/login?alert=${encodeURIComponent(id)}` : "/login";
+      return new Response(null, { status: 302, headers: { ...HEADERS, Location: location } });
     }
     throw error;
   }
@@ -421,6 +501,10 @@ async function handle(request, env, ctx) {
       const bytes=await readBody(request,'application/json',256*1024);let body;
       try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{throw new RequestError(422,'JSON kết quả không hợp lệ.');}
       const result=operation==='complete'?await completePhotoAnalysis(env,id,body,account):await failPhotoAnalysis(env,id,body);
+      if (operation === "complete" && env.SPRAY_WATER_DEMO === "1" && env.PUMP_DEVICE_TOKEN) ctx.waitUntil(runAutomaticSpray(env)
+        .catch(error => console.error("Automatic spray failed", error?.name)));
+      if (operation === "complete" && pushConfigured(env)) ctx.waitUntil(sendGardenPush(env));
+      if (operation === "complete" && mobilePushConfigured(env)) ctx.waitUntil(sendMobileAlerts(env));
       if(operation==='complete'&&await hasTelegramRecipients(env))ctx.waitUntil(enqueueDeliveries(env.DB).then(()=>flushDeliveries(env,fetch,{limit:5})).catch(error=>console.error('Saved AI notification failed',error?.name)));
       return json(result);
     }
@@ -517,6 +601,8 @@ export default {
       await pollConnections(env).catch(error=>console.error('Telegram connection polling failed',error?.name));
       await evaluatePlantHealth(env.DB,null);
       await runAutomaticAnalysis(env,null);
+      await runAutomaticSpray(env).catch(error => console.error("Automatic spray failed", error?.name));
+      await Promise.all([sendGardenPush(env), sendMobileAlerts(env)]);
       await enqueueDeliveries(env.DB);
       await flushDeliveries(env);
       return;

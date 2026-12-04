@@ -1,5 +1,8 @@
 {
   "name": "ptit-garden-cloud",
   "private": true,
-  "dependencies": { "@cloudflare/puppeteer": "1.1.0" }
+  "dependencies": {
+    "@cloudflare/puppeteer": "1.1.0",
+    "web-push": "3.6.7"
+  }
 }

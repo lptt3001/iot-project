@@ -1,0 +1,28 @@
+.garden-pump .pump-panel,.garden-pump .pump-history{max-width:720px;margin-bottom:18px}
+.pump-panel h2,.pump-history h2,.pwa-panel h2{font-size:17px;color:#244c3d}
+.pump-state{font-size:15px;font-weight:600;margin:14px 0;color:#244c3d}
+.pump-panel form input[type=number]{max-width:10rem;font-size:16px!important}
+.pump-panel [data-controller]{font-size:12px;color:#3c6050;text-align:right}
+.pump-history ul{padding:0;margin:10px 0 0;list-style:none}
+.pump-history li{padding:10px 0;border-top:1px solid #e4ebe2;font-size:13px;line-height:1.5}
+.pwa-panel p{font-size:14px;line-height:1.55;margin:12px 0;color:#385849}
+#push-alert{max-width:540px}
+#push-alert p{white-space:pre-line;color:#314d41;font-size:14px}
+@media(max-width:720px){
+ [data-mode=cloud] .main-wrap{margin-left:0;padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+ [data-mode=cloud] .sidebar{inset:auto 0 0;width:100%;height:auto;padding:4px 6px calc(5px + env(safe-area-inset-bottom));z-index:12;overflow:hidden;border-top:1px solid #dbe6dd}
+ [data-mode=cloud] .sidebar>.brand,[data-mode=cloud] .sidebar>.workspace{display:none}
+ [data-mode=cloud] .sidebar nav{display:flex;flex-direction:row;overflow-x:auto;margin:0;gap:2px;scrollbar-width:thin}
+ [data-mode=cloud] .sidebar nav a{min-width:67px;min-height:58px;padding:5px 8px;flex:1 0 auto;display:flex;flex-direction:column;gap:3px;text-align:center;white-space:normal;font-size:10px;color:#365548}
+ [data-mode=cloud] .sidebar nav a.active{color:#1c4935;background:#dcebe0}
+ [data-mode=cloud] .sidebar nav a[hidden]{display:none}
+ [data-mode=cloud] .sidebar nav a[data-page=overview]{order:-5}
+ [data-mode=cloud] .sidebar nav a[data-page=irrigation]{order:-4}
+ [data-mode=cloud] .sidebar nav a[data-page=spray]{order:-3}
+ [data-mode=cloud] .sidebar nav a[data-page=alerts]{order:-2}
+ [data-mode=cloud] .sidebar nav a[data-page=mobile]{order:-1}
+ [data-mode=cloud] .sidebar nav svg{width:20px;height:20px}
+ [data-mode=cloud] .topbar{padding-top:env(safe-area-inset-top)}
+ [data-mode=cloud] #toast{bottom:calc(76px + env(safe-area-inset-bottom))}
+ .pump-panel .button,.pwa-panel .button{min-height:44px}
+}

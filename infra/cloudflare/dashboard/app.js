@@ -12,6 +12,7 @@ const date = value => value ? new Date(value).toLocaleString('vi-VN',{timeZone:'
 const shortTime = value => new Date(value).toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',hour12:false});
 const shortDate = value => new Date(value).toLocaleDateString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',day:'2-digit',month:'2-digit'});
 const names = {overview:'Tổng quan',devices:'Trạm & cảm biến',images:'Camera & nhận diện',alerts:'Cảnh báo',simulation:'Phòng mô phỏng',settings:'Telegram & thiết lập',accounts:'Duyệt tài khoản'};
+Object.assign(names,{irrigation:'Tưới tiêu',spray:'Phòng trừ sâu hại',mobile:'Ứng dụng & thông báo'});
 const species = {'sau-to':'Sâu tơ','ray-nau':'Rầy nâu','bo-tri':'Bọ trĩ'};
 const aiSpecies = {Cnaphalocrocis_medinalis:'Ngài sâu cuốn lá nhỏ',Plutella_xylostella:'Ngài sâu tơ',Ostrinia_furnacalis:'Ngài sâu đục thân ngô',Scotinophara_coarctata:'Bọ xít đen',Conogethes_punctiferalis:'Ngài đục quả',Diaphania_indica:'Ngài sâu xanh dưa',unknown:'Côn trùng'};
 const aiInfo = {
@@ -59,6 +60,7 @@ function configureCloudUi(){
  const logoutButton=$('#logout-button');
  logoutButton.hidden=false;
  logoutButton.addEventListener('click',()=>action(logoutButton,async()=>{
+  if (window.gardenDisablePush) await window.gardenDisablePush(false);
   await api('/api/logout',{method:'POST'});
   window.location.replace('/login');
  }));
@@ -988,6 +990,7 @@ async function route(){
  $$('.page').forEach(p=>p.hidden=p.id!==`page-${state.page}`);
  $$('nav a').forEach(a=>a.classList.toggle('active',a.dataset.page===state.page));
  $('#breadcrumb').textContent=names[state.page];
+ document.dispatchEvent(new Event('garden-route'));
  if(!state.data)return;
  try{
   if(state.page==='simulation')fillSimulation();

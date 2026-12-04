@@ -40,3 +40,9 @@ output/
 # Downloaded datasets / imported experiments stay outside the source tree.
 /he_thong_nhan_dien_con_trung/
 /deliverables/AI_Nhap_*/
+firmware/ptit_pump_controller/pump_config.h
+
+# Local working artifacts.
+/.chart-data-*/
+/tmp/
+/infra/cloudflare/tmp/
