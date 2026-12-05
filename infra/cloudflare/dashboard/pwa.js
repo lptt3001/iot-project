@@ -94,7 +94,7 @@
     enable.disabled = test.disabled = disable.disabled = true;
     try {
       if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-        status.textContent = "Thiết bị chưa hỗ trợ Web Push ở chế độ này. Trên iPhone, hãy mở từ biểu tượng đã thêm.";
+        status.textContent = "Trình duyệt hiện tại chưa dùng được thông báo web. Trên Android, hãy mở trang bằng Chrome. Trên iPhone, hãy mở từ biểu tượng đã thêm vào màn hình chính.";
         return;
       }
       await navigator.serviceWorker.register("/sw.js");

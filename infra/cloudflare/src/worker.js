@@ -70,6 +70,7 @@ const AI_ASSET = /^\/static\/(ai\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9][a
 const VERSIONED_AI_ASSET = /^\/ai\/(?:ort-\d+\.\d+\.\d+\/|model-[a-f0-9]{12}\.onnx$)/;
 const LOGIN_ASSETS = new Map([
   ["/login", "/login.html"],
+  ["/tai-app", "/tai-app.html"],
   ["/static/login.js", "/login.js"],
   ["/static/style.css", "/style.css"],
 ]);
@@ -273,6 +274,11 @@ async function dashboardAsset(env, path, url) {
   headers.set("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self';${workers} frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
   const page = new Response(asset.body, { headers });
   const rewriter = new HTMLRewriter();
+  if (path === "/login.html") {
+    rewriter.on("[data-android-download]", {
+      element(element) { element.setAttribute("href", "/tai-app"); },
+    });
+  }
   if (path === "/index.html") {
     rewriter.on("html", { element(element) { element.setAttribute("data-mode", "cloud"); } });
   }

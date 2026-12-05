@@ -67,7 +67,7 @@ class _GardenAppState extends State<GardenApp> with WidgetsBindingObserver {
       await _push.initialize(
         foreground: _foregroundMessage,
         opened: _messageOpened,
-        sprayOpened: (id, decision) {
+        notificationOpened: (id, decision) {
           if (!mounted ||
               _signingOut ||
               !RegExp(r'^[a-zA-Z0-9-]{1,100}$').hasMatch(id)) {

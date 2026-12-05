@@ -75,6 +75,7 @@ async function send(env, device, alertId, actionable = false, batchToken) {
         .bind(device.id, device.fid).run();
       return "removed";
     }
+    console.warn("FCM rejected message", response.status, data.error?.status ?? "unknown");
     if (![401, 403, 429].includes(response.status) && response.status < 500) outcome = "failed";
     if (response.status === 401) accessToken = undefined;
   } catch (error) {
@@ -122,7 +123,9 @@ export async function mobilePushAction(env, account, method, body, fail) {
     WHERE installation_id=? AND owner=? AND (test_at IS NULL OR test_at<=?) RETURNING id,fid`)
     .bind(now, installationId, account.username, now - 30000).first();
   if (!device) throw fail(409, "Hãy bật thông báo hoặc chờ 30 giây để thử lại.");
-  return { status: await send(env, device, null) };
+  const status = await send(env, device, null);
+  console.info("FCM test outcome", status);
+  return { status };
 }
 
 async function deliverAlert(env, row, now, token) {

@@ -6,7 +6,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 
 import 'garden_api.dart';
-import 'spray_notifications.dart';
+import 'garden_notifications.dart';
 
 class GardenPush {
   GardenPush(this.api);
@@ -24,7 +24,7 @@ class GardenPush {
   Future<void> initialize({
     required ValueChanged<RemoteMessage> foreground,
     required ValueChanged<RemoteMessage> opened,
-    required void Function(String id, String? decision) sprayOpened,
+    required void Function(String id, String? decision) notificationOpened,
     required VoidCallback changed,
   }) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
@@ -35,28 +35,33 @@ class GardenPush {
     }
     final messaging = _messaging = FirebaseMessaging.instance;
     try {
-      await sprayNotifications.initialize(
-        settings: sprayNotificationSettings,
+      await gardenNotifications.initialize(
+        settings: gardenNotificationSettings,
         onDidReceiveNotificationResponse: (response) {
           final id = response.payload;
-          if (id != null) sprayOpened(id, response.actionId);
+          if (id != null) notificationOpened(id, response.actionId);
         },
       );
+      await createGardenChannel();
       FirebaseMessaging.onBackgroundMessage(sprayBackgroundMessage);
       _actionNotifications = true;
-      final launch = await sprayNotifications.getNotificationAppLaunchDetails();
+      final launch = await gardenNotifications
+          .getNotificationAppLaunchDetails();
       final response = launch?.notificationResponse;
       final id = response?.payload;
       if (launch?.didNotificationLaunchApp == true && id != null) {
-        sprayOpened(id, response?.actionId);
+        notificationOpened(id, response?.actionId);
       }
     } catch (_) {
       _actionNotifications = false;
     }
     _streams.addAll([
       FirebaseMessaging.onMessage.listen((message) {
-        if (_actionNotifications && actionableAlert(message) != null) {
-          unawaited(showSprayNotification(message).catchError((Object _) {}));
+        if (_active && _actionNotifications) {
+          final show = actionableAlert(message) != null
+              ? showSprayNotification
+              : showGardenNotification;
+          unawaited(show(message).catchError((Object _) {}));
         }
         foreground(message);
       }),
