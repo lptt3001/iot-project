@@ -220,9 +220,10 @@ async function loadPlantHealth(){
  $('#plant-health-panel').innerHTML=`<h2>Trạng thái giám sát · ${esc(report.profile)}</h2><div class="plant-health-grid">${report.rules.map(r=>`<article class="plant-health-rule"><span class="health-badge" data-stage="${esc(r.stage)}">${esc(r.label)}</span><h3>${esc(({soil_wet:'Đất ướt kéo dài',humid_environment:'Môi trường ẩm kéo dài',pest_image:'Sâu hại trong ảnh'})[r.id]||r.name)}</h3><p><strong>Đầu vào:</strong> ${esc(r.sensor)}</p><p class="health-threshold">${esc(r.threshold)}</p><p>${r.stage==='needs_calibration'?'Cần hiệu chuẩn đầu dò đất.':r.stage==='disabled'?'Nhóm cảnh báo đang tắt.':r.fresh?(r.id==='soil_wet'?`Đất ADC ${report.measurements.soil_raw} · chỉ số ướt tương đối ${number(r.wet_index)}%.`:`Nhiệt độ ${number(report.measurements.temperature_c)}°C · RH ${number(report.measurements.air_humidity_pct)}%.`):'Chờ số đo mới.'}</p><p>Thời gian duy trì: ${r.observed_minutes} / ${r.parameters.hold_minutes} phút.</p><p><strong>Cần kiểm tra:</strong> ${esc(r.id==='soil_wet'?r.action:report.crop.humid_action)}</p></article>`).join('')}</div>`;
 }
 function observationInput(id,name,label,value,min,max,optional=false,step=1){return `<label for="${id}-${name}">${label}<input id="${id}-${name}" name="${name}" type="number" min="${min}" max="${max}" step="${step}" value="${value??''}" ${optional?'':'required'}></label>`;}
-function pestSpeciesFields(parameters){
+function pestSpeciesFields(parameters,crop){
  const thresholds=window.FruitHealth.pestAlertThresholds(parameters);
- return `<div class="pest-alert-list" role="group" aria-label="Loài côn trùng cảnh báo"><div class="pest-alert-head" aria-hidden="true"><span>Loài côn trùng</span><span>Con / ảnh</span></div>${Object.entries(window.FruitHealth.pestAlertSpecies).map(([code,name])=>{
+ const species=Object.entries(window.FruitHealth.pestAlertSpecies).filter(([code])=>!crop.pest_codes||code==='unknown'||crop.pest_codes.includes(code));
+ return `<div class="pest-alert-list" role="group" aria-label="Loài côn trùng cảnh báo"><div class="pest-alert-head" aria-hidden="true"><span>Loài côn trùng</span><span>Con / ảnh</span></div>${species.map(([code,name])=>{
   const enabled=thresholds[code]!=null,id=`pest-threshold-${code}`;
   return `<div class="pest-species-row${code==='unknown'?' pest-unknown-row':''}"><label class="pest-species-choice"><input type="checkbox" data-pest-species="${code}" aria-controls="${id}" ${enabled?'checked':''}><span>${esc(name)}</span></label><input id="${id}" name="threshold_${code}" type="number" min="1" max="300" step="1" value="${thresholds[code]??1}" aria-label="Ngưỡng ${esc(name)} (con/ảnh)" ${enabled?'required':'disabled'}></div>`;
  }).join('')}</div>`;
@@ -235,7 +236,7 @@ async function loadRules(){
   const p=r.parameters;let fields='';
   if(r.id==='soil_wet')fields=`<div class="info-box">Đo hai mốc đất khô và đất ướt để bật cảnh báo.</div><div class="form-grid">${observationInput(r.id,'dry_raw','Mốc đất khô (ADC)',p.dry_raw,20,4075,true)}${observationInput(r.id,'wet_raw','Mốc đất ướt (ADC)',p.wet_raw,20,4075,true)}</div><div class="actions"><button type="button" class="button secondary" data-soil-reference="dry_raw">Lấy ADC hiện tại làm mốc khô</button><button type="button" class="button secondary" data-soil-reference="wet_raw">Lấy ADC hiện tại làm mốc ướt</button></div>${observationInput(r.id,'wet_index','Chỉ số ướt tương đối từ (%)',p.wet_index,50,100)}`;
   if(r.id==='humid_environment')fields=`<div class="form-grid">${observationInput(r.id,'temperature_min','Nhiệt độ từ (°C)',p.temperature_min,5,40,false,.1)}${observationInput(r.id,'temperature_max','Nhiệt độ đến (°C)',p.temperature_max,5,40,false,.1)}</div>${observationInput(r.id,'humidity_min','Độ ẩm không khí từ (% RH)',p.humidity_min,70,90)}`;
-  if(r.id==='pest_image')fields=pestSpeciesFields(p);
+  if(r.id==='pest_image')fields=pestSpeciesFields(p,data.crop);
   else fields+=`<div class="form-grid">${observationInput(r.id,'hold_minutes','Duy trì ít nhất (phút)',p.hold_minutes,15,720)}${observationInput(r.id,'cooldown_minutes','Khoảng nghỉ gửi lại (phút)',p.cooldown_minutes,15,1440)}</div>`;
   return `<article class="card observation-rule"><h2>${esc(({soil_wet:'Đất ướt kéo dài',humid_environment:'Môi trường ẩm kéo dài',pest_image:'Sâu hại trong ảnh'})[r.id]||r.name)}</h2><span class="tag">${esc(r.sensor)}</span><form class="observation-rule-form" data-id="${r.id}">${fields}<label class="check-row"><input name="enabled" type="checkbox" ${r.enabled?'checked':''}> Bật nhóm cảnh báo này</label><button class="button secondary full" type="submit">Lưu thiết lập · ${esc(data.crop.name)}</button></form></article>`;
  }).join('')}</div>`;
@@ -1194,7 +1195,7 @@ $('#rule-forms').addEventListener('submit',event=>{
   const f=event.target.elements,parameters={};
   if(rule.id==='pest_image'){
    parameters.species_thresholds=Object.fromEntries(Object.keys(window.FruitHealth.pestAlertSpecies).map(code=>{
-    const selected=event.target.querySelector(`[data-pest-species="${code}"]`).checked;
+    const selected=event.target.querySelector(`[data-pest-species="${code}"]`)?.checked;
     return [code,selected?Number(f[`threshold_${code}`].value):null];
    }));
    if(!Object.values(parameters.species_thresholds).some(n=>n!==null))throw new Error('Chọn ít nhất một loài để cảnh báo.');

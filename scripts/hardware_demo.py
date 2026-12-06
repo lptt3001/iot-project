@@ -102,6 +102,7 @@ class LocalWorker:
                 'DEVICE_TOKEN': STATION_TOKEN,
                 'PUMP_DEVICE_TOKEN': PUMP_TOKEN,
                 'SPRAY_WATER_DEMO': '1',
+                'IRRIGATION_RULES_ENABLED': '1',
             },
         }
         config_path = STATE / 'wrangler.json'
@@ -122,11 +123,13 @@ UPDATE observation_rules SET parameters=json_set(parameters,'$.hold_minutes',1)
             subprocess.run(command + ['d1', 'execute', 'DB', '--local', '--file', str(schema)] + arguments,
                            cwd=CLOUD, env=environment, check=True, stdout=subprocess.DEVNULL)
             (STATE / 'schema-ready').touch()
-        if not (STATE / 'pump-water-safety-ready').exists():
-            subprocess.run(command + ['d1', 'execute', 'DB', '--local', '--file',
-                           str(CLOUD / 'pump-water-safety.sql')] + arguments,
-                           cwd=CLOUD, env=environment, check=True, stdout=subprocess.DEVNULL)
-            (STATE / 'pump-water-safety-ready').touch()
+        for migration in ('pump-water-safety', 'garden-irrigation'):
+            marker = STATE / f'{migration}-ready'
+            if not marker.exists():
+                subprocess.run(command + ['d1', 'execute', 'DB', '--local', '--file',
+                               str(CLOUD / f'{migration}.sql')] + arguments,
+                               cwd=CLOUD, env=environment, check=True, stdout=subprocess.DEVNULL)
+                marker.touch()
         log = STATE / 'worker.log'
         with log.open('w', encoding='utf-8') as output:
             self.process = subprocess.Popen(

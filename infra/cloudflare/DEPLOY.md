@@ -1,5 +1,11 @@
 Cloudflare uses its own dashboard overrides and AI assets. Docker keeps `app/static`.
 
+## Hồ sơ cây và tưới tự động
+
+Áp dụng `garden-irrigation.sql` sau `observation-alerts.sql` và `pwa.sql`. SQL giữ lại lịch sử và thiết lập của các hồ sơ cũ. Bật `IRRIGATION_RULES_ENABLED=1` khi triển khai Worker có module `irrigation.js`. Sau khi triển khai, dùng **Tưới tiêu** để chọn Lúa, Cải bắp, Ngô hoặc Dưa leo. Web lưu hồ sơ và ngưỡng trong D1.
+
+Quản trị viên nhập hai mốc ADC đo tại chỗ, đặt ngưỡng bật và dừng theo độ ẩm đất tương đối, cùng dải nhiệt độ và RH cho phép. Giá trị khởi tạo là thông số chạy thử. Tưới tự động mặc định tắt. Khi bật, bộ điều khiển cần xác thực bằng `PUMP_DEVICE_TOKEN` và đọc lệnh từ API thiết bị. Luồng tự động yêu cầu ba số đo mới, giới hạn mỗi lượt 1 đến 30 giây và nghỉ ít nhất 5 phút giữa hai lượt. Kiểm tra trước bằng bơm nước có thời lượng ngắn, sau đó thử ngắt cảm biến, đổi ngưỡng khi đang chạy và xác nhận bộ điều khiển báo dừng.
+
 ## PWA, Web Push và bộ điều khiển tưới / phun
 
 1. Trong `infra/cloudflare`, chạy `npm ci`. Từ thư mục gốc chạy `python scripts/build_cloudflare_assets.py`. Trên D1, áp dụng `pwa.sql` sau các schema hiện có. Ví dụ, khi Wrangler đã nhận đúng cấu hình và tài khoản: `wrangler d1 execute ptit-garden --remote --file=pwa.sql`. Migration thêm bảng, có thể chạy lại.

@@ -31,6 +31,100 @@
   const test = document.querySelector("#push-test");
   const disable = document.querySelector("#push-disable");
   const install = document.querySelector("#pwa-install");
+  const irrigationForm = document.querySelector("#irrigation-form");
+  const cropSelect = document.querySelector("#irrigation-crop");
+  let irrigationConfig;
+  let irrigationBusy=false;
+  const irrigationStages={
+    choose_crop:"Chọn hồ sơ cây để thiết lập tưới.", manual:"Đang ở chế độ thủ công.",
+    calibration:"Cần hiệu chuẩn hai mốc ADC.", missing:"Chờ đủ ba số đo mới.",
+    outside:"Nhiệt độ hoặc độ ẩm không khí ngoài khoảng cho phép.",
+    wet:"Đất đã đạt ngưỡng dừng.", dry:"Đất dưới ngưỡng bật tưới.",
+    hold:"Độ ẩm đất nằm giữa hai ngưỡng.",
+  };
+
+  function renderIrrigation(data, updateForm) {
+    const {metrics,crops,crop_id:cropId}=data;
+    const selected=crops.find(crop=>crop.id===cropId);
+    const fmt=(value,unit)=>value==null?"—":`${number(value,1)} ${unit}`;
+    document.querySelector("#irrigation-soil").textContent=fmt(metrics.soil_percent,"%");
+    document.querySelector("#irrigation-adc").textContent=metrics.soil_raw?fmt(metrics.soil_raw.value,"ADC"):"";
+    document.querySelector("#irrigation-rh").textContent=fmt(metrics.air_humidity_pct?.value,"% RH");
+    document.querySelector("#irrigation-temp").textContent=fmt(metrics.temperature_c?.value,"°C");
+    document.querySelector("#irrigation-summary").textContent=
+      `${selected?.name ?? "Chưa chọn hồ sơ mới"} · ${irrigationStages[data.status]}`;
+    document.querySelector("#irrigation-mode").textContent=selected
+      ? `${data.enabled?"Tự động":"Thủ công"} · Côn trùng theo dõi: ${selected.pests.join(", ")}.` : "";
+    if(!updateForm)return;
+    irrigationConfig=data;
+    cropSelect.replaceChildren(new Option("Chọn cây",""),...crops.map(crop=>new Option(crop.name,crop.id)));
+    cropSelect.value=selected?.id??"";
+    for(const input of irrigationForm.querySelectorAll('input[type="number"]')){
+      input.value=data.settings?.[input.name]??data.calibration?.[input.name]??"";
+      input.disabled=!data.settings;
+    }
+    irrigationForm.elements.enabled.checked=data.enabled;
+    irrigationForm.elements.enabled.disabled=!data.settings;
+    irrigationForm.querySelector('[type="submit"]').disabled=!data.settings;
+  }
+
+  async function loadIrrigation(updateForm=false) {
+    const data=await api("/api/irrigation",{signal:AbortSignal.timeout(4000)});
+    if(!irrigationBusy) renderIrrigation(data,updateForm || !irrigationConfig);
+  }
+
+  async function changeIrrigation(path,body) {
+    if(irrigationBusy)return;
+    irrigationBusy=true;
+    try{
+      const data=await api(path,{method:"PUT",body,signal:AbortSignal.timeout(7000)});
+      renderIrrigation(data,true);
+      toast("Đã lưu thiết lập tưới.");
+    }catch(error){
+      if(irrigationConfig)cropSelect.value=irrigationConfig.settings?irrigationConfig.crop_id:"";
+      toast(error.message,true);
+    }finally{irrigationBusy=false;}
+  }
+
+  cropSelect.addEventListener("change",()=>{
+    if(cropSelect.value&&irrigationConfig)changeIrrigation("/api/irrigation/crop",{
+      crop_id:cropSelect.value,revision:irrigationConfig.profile_revision,
+    });
+  });
+  irrigationForm.addEventListener("submit",event=>{
+    event.preventDefault();
+    if(!irrigationConfig?.settings)return;
+    const fields=irrigationForm.elements;
+    const inputValue=name=>fields[name].value===""?null:fields[name].valueAsNumber;
+    const {crop_id,profile_revision,soil_revision,revision}=irrigationConfig;
+    changeIrrigation("/api/irrigation",{crop_id,profile_revision,soil_revision,revision,
+      enabled:fields.enabled.checked,settings:Object.fromEntries(Object.keys(irrigationConfig.settings).map(key=>[key,inputValue(key)])),
+      calibration:{dry_raw:inputValue("dry_raw"),wet_raw:inputValue("wet_raw")},
+    });
+  });
+  document.querySelector("#irrigation-reload").addEventListener("click",()=>
+    loadIrrigation(true).catch(error=>toast(error.message,true)));
+
+  function runLabel(row) {
+    if (row.state === "expired" && row.claimed_at != null) {
+      return row.device_outcome
+        ? `Hết hạn · xác nhận muộn: ${row.device_outcome === "completed" ? "hoàn thành" : "đã dừng"}`
+        : "Mất xác nhận từ thiết bị";
+    }
+    if (row.state === "stopped" && !row.device_outcome) {
+      return row.water_ml === 0 ? "Đã hủy trước khi giao" : "Đã dừng";
+    }
+    return labels[row.state] ?? row.state;
+  }
+
+  function waterSummary(water) {
+    if (!water?.refill || !water.calibration) return "Chưa đủ dữ liệu. Hãy ghi lần châm và hiệu chuẩn phun.";
+    const status = [`Còn khoảng ${ml.format(water.remaining_ml)} mL · ${water.remaining_runs} lượt chuẩn`];
+    if (water.needs_reconciliation) status.push("Cần đối chiếu lượng nước của lượt chưa rõ");
+    if (water.low) status.push("Sắp hết nước");
+    return status.join(" · ");
+  }
+
   function runLabel(row) {
     if (row.state === "expired" && row.claimed_at != null) {
       return row.device_outcome
@@ -293,10 +387,15 @@
   });
   document.querySelector("#push-alert button").addEventListener("click", () => document.querySelector("#push-alert").close());
   document.addEventListener("garden-route", () => {
+    if (state.page === "irrigation") loadIrrigation(true).catch(error=>toast(error.message,true));
     if (state.page === "mobile") refreshPush();
     refreshPumps();
     openAlert();
   });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(error => console.warn(error.name));
   setInterval(refreshPumps, 2000);
+  setInterval(()=>{
+    if(state.page==="irrigation"&&!document.hidden&&!irrigationBusy)
+      loadIrrigation().catch(()=>{document.querySelector("#irrigation-summary").textContent="Chưa cập nhật được số đo.";});
+  }, 5000);
 })();

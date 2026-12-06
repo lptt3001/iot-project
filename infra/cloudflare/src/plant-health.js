@@ -11,6 +11,7 @@ export function pestHealthAlertInsert(db,job,result,message,now){
   }
   const names=JSON.stringify(Object.fromEntries(Object.values(Knowledge.crops).map(c=>[c.id,c.name])));
   const labels=JSON.stringify(Knowledge.pestAlertSpecies);
+  const hostCodes=JSON.stringify(Object.fromEntries(Knowledge.gardenCrops.map(crop=>[crop.id,[...crop.pest_codes,'unknown']])));
   // Evaluate against the stored rule inside the persistence transaction, so a concurrent
   // settings change, deletion or expired job lease cannot create an obsolete alert.
   return db.prepare(`WITH observed AS (
@@ -25,6 +26,7 @@ export function pestHealthAlertInsert(db,job,result,message,now){
     CROSS JOIN json_each(?) d
     WHERE a.image_id=? AND a.lease_token=? AND a.status='running' AND i.deleted_at IS NULL
       AND r.enabled=1 AND i.received_at>=r.updated_at
+      AND (json_type(?,'$.'||c.crop_id) IS NULL OR d.key IN (SELECT value FROM json_each(?,'$.'||c.crop_id)))
   ), matched AS (SELECT * FROM observed WHERE threshold IS NOT NULL AND count>=threshold)
     INSERT INTO plant_health_alerts
     (id,event_key,kind,image_id,title,message,details,triggered_at,next_attempt_at)
@@ -34,7 +36,7 @@ export function pestHealthAlertInsert(db,job,result,message,now){
       json_set(?,'$.crop_id',m.crop_id,'$.rule_revision',m.revision,'$.qualifying_count',sum(m.count),
         '$.matched_species',json_group_array(json_object('code',m.code,'count',m.count,'threshold',m.threshold))),?,?
     FROM matched m GROUP BY m.crop_id,m.revision
-    ON CONFLICT(event_key) DO NOTHING`).bind(JSON.stringify(counts),job.image_id,job.lease_token,
+    ON CONFLICT(event_key) DO NOTHING`).bind(JSON.stringify(counts),job.image_id,job.lease_token,hostCodes,hostCodes,
       crypto.randomUUID(),'pest:'+job.image_id,job.image_id,names,names,labels,message,
       JSON.stringify({rule_id:'pest_image',advice:Knowledge.pestAdvice(result.detections),identified_count:result.identified_count,counts}),now,now);
 }

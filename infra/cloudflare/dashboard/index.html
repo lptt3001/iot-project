@@ -40,6 +40,37 @@
 <div id="error-banner" class="error-banner" hidden role="alert"></div>
 <section id="page-irrigation" class="page garden-pump" hidden>
  <div class="page-heading"><div><h1>Tưới tiêu</h1><p class="subtitle">Theo dõi số đo đất và điều khiển bơm tưới theo thời lượng.</p></div></div>
+ <article class="card irrigation-card">
+  <h2>Điều kiện trong vườn</h2>
+  <div class="irrigation-metrics">
+   <div><span>Độ ẩm đất tương đối</span><strong id="irrigation-soil">—</strong><small id="irrigation-adc"></small></div>
+   <div><span>Độ ẩm không khí</span><strong id="irrigation-rh">—</strong></div>
+   <div><span>Nhiệt độ</span><strong id="irrigation-temp">—</strong></div>
+  </div>
+  <p id="irrigation-summary" role="status"></p>
+ </article>
+ <article class="card irrigation-card">
+  <h2>Cài đặt ngưỡng tưới tự động</h2>
+  <p id="irrigation-mode"></p>
+  <label data-dashboard-admin hidden>Cây đang theo dõi <select id="irrigation-crop"></select></label>
+  <form id="irrigation-form" data-dashboard-admin hidden>
+   <div class="form-grid">
+    <label>Mốc đất khô (ADC)<input name="dry_raw" type="number" min="20" max="4075"></label>
+    <label>Mốc đất ướt (ADC)<input name="wet_raw" type="number" min="20" max="4075"></label>
+    <label>Bật tưới khi đất ≤ (%)<input name="soil_start" type="number" min="0" max="100" required></label>
+    <label>Dừng tưới khi đất ≥ (%)<input name="soil_stop" type="number" min="0" max="100" required></label>
+    <label>Độ ẩm không khí tối thiểu (% RH)<input name="humidity_min" type="number" min="20" max="90" step="0.1" required></label>
+    <label>Độ ẩm không khí tối đa (% RH)<input name="humidity_max" type="number" min="20" max="90" step="0.1" required></label>
+    <label>Nhiệt độ tối thiểu (°C)<input name="temperature_min" type="number" min="0" max="50" step="0.1" required></label>
+    <label>Nhiệt độ tối đa (°C)<input name="temperature_max" type="number" min="0" max="50" step="0.1" required></label>
+    <label>Thời lượng tối đa mỗi lượt (giây)<input name="seconds" type="number" min="1" max="30" required></label>
+   </div>
+   <label class="check-row"><input name="enabled" type="checkbox"> Bật tưới tự động cho cây này</label>
+   <button class="button" type="submit">Lưu ngưỡng</button>
+   <button class="button secondary" id="irrigation-reload" type="button">Tải lại cấu hình</button>
+  </form>
+  <p class="form-note">Các ngưỡng khởi tạo dùng để chạy thử. Chỉnh theo đất, giống và giai đoạn cây tại vườn. Bơm chỉ tự chạy khi đủ ba số đo mới và nghỉ ít nhất 5 phút giữa hai lượt.</p>
+ </article>
  <article class="card pump-panel" data-pump="irrigation">
   <div class="card-heading"><div><h2>Bơm tưới</h2><p data-soil>Đang đọc cảm biến đất…</p></div><span data-controller>Đang kiểm tra</span></div>
   <p class="pump-state" role="status"></p>

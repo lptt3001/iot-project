@@ -26,3 +26,11 @@
  [data-mode=cloud] #toast{bottom:calc(76px + env(safe-area-inset-bottom))}
  .pump-panel .button,.pwa-panel .button{min-height:44px}
 }
+.irrigation-card{max-width:720px;margin-bottom:18px}
+.irrigation-card h2{font-size:17px;color:#244c3d;margin-bottom:12px}
+.irrigation-card p{margin:10px 0;line-height:1.5}
+.irrigation-card select{margin:8px 0 14px;max-width:100%}
+.irrigation-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.irrigation-metrics>div{background:#f4f8f4;border-radius:8px;padding:9px}
+.irrigation-metrics span,.irrigation-metrics small{display:block;font-size:11px;color:#385849}
+.irrigation-metrics strong{display:block;margin:5px 0;font-size:19px;color:#244c3d}

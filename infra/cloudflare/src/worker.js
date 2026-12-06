@@ -17,6 +17,7 @@ import {
 import { LedControlError, ledStatus, setLed, ledCommand, confirmLed } from "./led-control.js";
 import { setImageTrashed, cameraImageInsert, uploadedImageInsert } from "./image-library.js";
 import { StationStartupError, recordStationStartup, pruneStationStartups } from "./station-startups.js";
+import { readIrrigation, saveIrrigation, reconcileIrrigation, noteIrrigationTelemetry } from "./irrigation.js";
 import { readPumps, changePump, pollPumps } from "./pump-control.js";
 import { readWater, writeWater } from "./pump-water.js";
 import { spraySettings, setSpraySettings, sprayDecision, decideSpray, runAutomaticSpray } from "./spray-policy.js";
@@ -215,6 +216,11 @@ async function receiveTelemetry(request, env, ctx) {
     .bind(data.message_id.toLowerCase(), data.observed, now, JSON.stringify(data.measurements),
       data.battery_v ?? null, data.rssi_dbm ?? null);
   const result=await insert.run();
+  if (result.meta.changes > 0 && env.IRRIGATION_RULES_ENABLED === "1") {
+    ctx.waitUntil(noteIrrigationTelemetry(db,now)
+      .then(()=>Promise.all([sendGardenPush(env),sendMobileAlerts(env)]))
+      .catch(error=>console.error("Irrigation alert failed",error?.name)));
+  }
   if (result.meta.changes > 0) notifyPumpEvents(env, ctx);
   if(result.meta.changes>0&&await hasTelegramRecipients(env))ctx.waitUntil(enqueueDeliveries(db,now)
     .then(()=>flushDeliveries(env,fetch,{limit:5})).catch(error=>console.error('Telegram delivery failed',error?.name)));
@@ -329,10 +335,27 @@ async function handle(request, env, ctx) {
   if (pathname === `${DEVICE_PATH}/pumps/poll` && request.method === "POST") {
     if (!env.PUMP_DEVICE_TOKEN) throw new RequestError(503, "Bộ điều khiển bơm chưa được cấu hình.");
     await authenticateDevice(request, env.PUMP_DEVICE_TOKEN);
+    if (env.IRRIGATION_RULES_ENABLED === "1") await reconcileIrrigation(env.DB);
     const body = await readSmallJson(request);
     const result = await pollPumps(env, body, rejectRequest);
     if (["completed", "stopped"].includes(body.state)) notifyPumpEvents(env, ctx);
     return json(result);
+  }
+  if (pathname === "/api/irrigation" || pathname === "/api/irrigation/crop") {
+    const account = await requireDashboardSession(request, env);
+    if (pathname === "/api/irrigation" && request.method === "GET") return json(await readIrrigation(env.DB));
+    if (request.method !== "PUT") throw new RequestError(405, "Phương thức không được hỗ trợ.");
+    verifyDashboardWrite(request, url);
+    if (account.role !== "admin") throw new RequestError(403, "Chỉ quản trị viên được cài đặt tưới.");
+    const body = await readSmallJson(request);
+    if (pathname.endsWith("/crop")) {
+      if (!(await readIrrigation(env.DB)).crops.some(crop=>crop.id===body?.crop_id)) {
+        throw new RequestError(422,"Chọn cây trong danh sách hồ sơ vườn.");
+      }
+      await setObservationCrop(env.DB,body);
+      return json(await readIrrigation(env.DB));
+    }
+    return json(await saveIrrigation(env.DB,body,rejectRequest));
   }
   const waterRoute = /^\/api\/pumps\/water(?:\/(calibration|refill))?$/.exec(pathname);
   if (waterRoute) {
