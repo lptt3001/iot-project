@@ -24,7 +24,9 @@ def build(target):
             raise ValueError("Model hash mismatch")
     allowed = {ROOT / "infra/cloudflare/.build/dashboard-assets"}
     camera = Path(os.environ.get("LOCALAPPDATA", "")) / "PTIT-Garden-Camera"
-    allowed.update(camera / name / "dashboard-assets" for name in ("cloudflare-release", "cloudflare-capture-check"))
+    allowed.update(camera / name / "dashboard-assets" for name in (
+        "cloudflare-release", "cloudflare-capture-check", "spray-hardware-demo"
+    ))
     if target.resolve() not in {p.resolve() for p in allowed} or target.is_symlink():
         raise ValueError("Output must be a recognized generated Cloudflare asset directory.")
     if target.exists():

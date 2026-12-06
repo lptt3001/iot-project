@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import 'garden_api.dart';
+import 'garden_notifications.dart';
 import 'garden_push.dart';
 import 'garden_screens.dart';
 
@@ -208,23 +209,17 @@ class _GardenAppState extends State<GardenApp> with WidgetsBindingObserver {
     );
   }
 
-  String? _alertId(RemoteMessage message) {
-    final id = message.data['alertId'];
-    return message.data['type'] == 'alert' &&
-            id is String &&
-            RegExp(r'^[a-zA-Z0-9-]{1,100}$').hasMatch(id)
-        ? id
-        : null;
-  }
-
   void _foregroundMessage(RemoteMessage message) {
     if (_dashboard == null || _signingOut) return;
-    final id = _alertId(message);
+    final id = notificationAlertId(message);
+    final pumpText = pumpNotificationText(message);
     if (id != null) {
       _snack(
-        'Có cảnh báo mới trong vườn.',
+        pumpText ?? 'Có cảnh báo mới trong vườn.',
         action: SnackBarAction(label: 'Xem', onPressed: () => _showAlert(id)),
       );
+    } else if (pumpText != null) {
+      _snack(pumpText);
     } else if (message.data['type'] == 'test') {
       _snack('Bạn đã nhận được thông báo thử.');
     }
@@ -232,7 +227,7 @@ class _GardenAppState extends State<GardenApp> with WidgetsBindingObserver {
 
   void _messageOpened(RemoteMessage message) {
     if (!mounted || _signingOut) return;
-    if (_alertId(message) case final id?) {
+    if (notificationAlertId(message) case final id?) {
       _pendingAlert = id;
       _pendingDecision = null;
     }

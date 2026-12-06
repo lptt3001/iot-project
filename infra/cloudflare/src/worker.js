@@ -18,6 +18,7 @@ import { LedControlError, ledStatus, setLed, ledCommand, confirmLed } from "./le
 import { setImageTrashed, cameraImageInsert, uploadedImageInsert } from "./image-library.js";
 import { StationStartupError, recordStationStartup, pruneStationStartups } from "./station-startups.js";
 import { readPumps, changePump, pollPumps } from "./pump-control.js";
+import { readWater, writeWater } from "./pump-water.js";
 import { spraySettings, setSpraySettings, sprayDecision, decideSpray, runAutomaticSpray } from "./spray-policy.js";
 import { pushConfigured, pushAction, deliverGardenPush } from "./web-push.js";
 import { mobilePushConfigured, mobilePushAction, deliverMobileAlerts } from "./mobile-push.js";
@@ -86,12 +87,16 @@ const DASHBOARD_GETS = new Set([
 const AUTH_POSTS = new Set(["/api/login", "/api/logout", "/api/register"]);
 const PWA_ASSETS = new Set(["/manifest.webmanifest", "/sw.js", "/pwa.js", "/pwa.css",
   "/icon-192.png", "/icon-512.png"]);
-const rejectRequest = (status, message) => new RequestError(status, message);
+const rejectRequest = (status, message, code) => new RequestError(status, message, {}, code);
 function sendGardenPush(env) {
   return deliverGardenPush(env).catch(error => console.error("Web Push delivery failed", error?.name));
 }
 function sendMobileAlerts(env) {
   return deliverMobileAlerts(env).catch(error => console.error("FCM delivery failed", error?.name));
+}
+function notifyPumpEvents(env, ctx) {
+  if (pushConfigured(env)) ctx.waitUntil(sendGardenPush(env));
+  if (mobilePushConfigured(env)) ctx.waitUntil(sendMobileAlerts(env));
 }
 const REGISTRATIONS_PATH = "/api/admin/registrations";
 const trimImages = `DELETE FROM images WHERE image_id IN (
@@ -103,10 +108,11 @@ const trimImages = `DELETE FROM images WHERE image_id IN (
 )`;
 
 class RequestError extends Error {
-  constructor(status, message, headers = {}) {
+  constructor(status, message, headers = {}, code) {
     super(message);
     this.status = status;
     this.headers = headers;
+    this.code = code;
   }
 }
 
@@ -188,11 +194,13 @@ function parseTelemetry(raw, now) {
   if (!Number.isFinite(observed) || observed < now - HISTORY_MS || observed > now + 300000 ||
       new Date(observed).toISOString().slice(0, 19) !== data.observed_at.slice(0, 19) ||
       measurements.length === 0 ||
-      measurements.some(([key, value]) => !Object.hasOwn(FIELDS, key) || !validNumber(value, FIELDS[key])) ||
+      measurements.some(([key, value]) => key !== "rain_do" &&
+        (!Object.hasOwn(FIELDS, key) || !validNumber(value, FIELDS[key]))) ||
       (Object.hasOwn(data, "battery_v") && !validNumber(data.battery_v, [0, 30])) ||
       (Object.hasOwn(data, "rssi_dbm") && !validNumber(data.rssi_dbm, [-127, 0, true]))) {
     throw invalid();
   }
+  if (!validNumber(data.measurements.rain_do, FIELDS.rain_do)) delete data.measurements.rain_do;
   return { ...data, observed };
 }
 
@@ -207,8 +215,7 @@ async function receiveTelemetry(request, env, ctx) {
     .bind(data.message_id.toLowerCase(), data.observed, now, JSON.stringify(data.measurements),
       data.battery_v ?? null, data.rssi_dbm ?? null);
   const result=await insert.run();
-  if (result.meta.changes > 0 && pushConfigured(env)) ctx.waitUntil(sendGardenPush(env));
-  if (result.meta.changes > 0 && mobilePushConfigured(env)) ctx.waitUntil(sendMobileAlerts(env));
+  if (result.meta.changes > 0) notifyPumpEvents(env, ctx);
   if(result.meta.changes>0&&await hasTelegramRecipients(env))ctx.waitUntil(enqueueDeliveries(db,now)
     .then(()=>flushDeliveries(env,fetch,{limit:5})).catch(error=>console.error('Telegram delivery failed',error?.name)));
   return json({ message_id: data.message_id, duplicate: result.meta.changes === 0 });
@@ -322,7 +329,20 @@ async function handle(request, env, ctx) {
   if (pathname === `${DEVICE_PATH}/pumps/poll` && request.method === "POST") {
     if (!env.PUMP_DEVICE_TOKEN) throw new RequestError(503, "Bộ điều khiển bơm chưa được cấu hình.");
     await authenticateDevice(request, env.PUMP_DEVICE_TOKEN);
-    return json(await pollPumps(env.DB, await readSmallJson(request), rejectRequest));
+    const body = await readSmallJson(request);
+    const result = await pollPumps(env, body, rejectRequest);
+    if (["completed", "stopped"].includes(body.state)) notifyPumpEvents(env, ctx);
+    return json(result);
+  }
+  const waterRoute = /^\/api\/pumps\/water(?:\/(calibration|refill))?$/.exec(pathname);
+  if (waterRoute) {
+    const account = await requireDashboardSession(request, env);
+    const method = waterRoute[1] ? "POST" : "GET";
+    if (request.method !== method) throw new RequestError(405, "Phương thức không được hỗ trợ.", { Allow: method });
+    if (method === "GET") return json(await readWater(env.DB));
+    if (account.role !== "admin") throw new RequestError(403, "Chỉ quản trị viên được ghi dữ liệu bình nước.");
+    verifyDashboardWrite(request, url);
+    return json(await writeWater(env.DB, waterRoute[1], await readSmallJson(request), account, rejectRequest));
   }
   if (pathname === "/api/mobile-push" || pathname === "/api/mobile-push/test") {
     const account = await requireDashboardSession(request, env);
@@ -353,13 +373,15 @@ async function handle(request, env, ctx) {
     verifyDashboardWrite(request, url);
     if (account.role !== "admin") throw new RequestError(403, "Chỉ quản trị viên được điều khiển phun.");
     const body = await readSmallJson(request);
-    return json(sprayAlert
+    const result = sprayAlert
       ? await decideSpray(env, sprayAlert[1], account, body, rejectRequest)
-      : await setSpraySettings(env, account, body, rejectRequest));
+      : await setSpraySettings(env, account, body, rejectRequest);
+    if (!sprayAlert && body.automatic === false) notifyPumpEvents(env, ctx);
+    return json(result);
   }
   if (pumpRoute || pushRoute || alertDetail) {
     const account = await requireDashboardSession(request, env);
-    if (request.method === "GET" && pathname === "/api/pumps") return json(await readPumps(env.DB));
+    if (request.method === "GET" && pathname === "/api/pumps") return json(await readPumps(env));
     if (request.method === "GET" && pathname === "/api/push") {
       return json({ publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null });
     }
@@ -376,9 +398,11 @@ async function handle(request, env, ctx) {
     verifyDashboardWrite(request, url);
     if (pumpMethod && account.role !== "admin") throw new RequestError(403, "Chỉ quản trị viên được điều khiển bơm.");
     const body = await readSmallJson(request);
-    return json(pumpMethod
-      ? await changePump(env.DB, pumpRoute[1], body, account, rejectRequest)
-      : await pushAction(env, account, pushRoute[1] ?? request.method, body, rejectRequest));
+    const result = pumpMethod
+      ? await changePump(env, pumpRoute[1], body, account, rejectRequest)
+      : await pushAction(env, account, pushRoute[1] ?? request.method, body, rejectRequest);
+    if (pumpMethod && pumpRoute[1] === "spray" && body.action === "stop") notifyPumpEvents(env, ctx);
+    return json(result);
   }
   if (request.method === 'GET' && (pathname.startsWith('/internal/ai/') || AI_ASSET.test(pathname) || pathname === '/static/ai-inference.js' || pathname.startsWith('/media/'))) {
     const jobId = await analysisCapability(request,env.DB);
@@ -592,7 +616,9 @@ export default {
     try {
       return await handle(request, env, ctx);
     } catch (error) {
-      if (error instanceof RequestError) return json({ detail: error.message }, error.status, error.headers);
+      if (error instanceof RequestError) return json({
+        detail: error.message, ...(error.code && { code: error.code }),
+      }, error.status, error.headers);
       if (error instanceof DashboardAuthError) return json({ detail: error.message }, error.status, error.headers);
       if (error instanceof PhotoAnalysisError || error instanceof ObservationRuleError || error instanceof DashboardQueryError || error instanceof DashboardAlertError || error instanceof CameraRequestError || error instanceof LedControlError || error instanceof TelegramRecipientError || error instanceof StationStartupError) {
         return json({ detail: error.message }, error.status);

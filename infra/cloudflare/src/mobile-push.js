@@ -1,3 +1,5 @@
+import { ADMIN_USERNAME } from "./dashboard-auth.js";
+
 const DAY = 86400000;
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const encoder = new TextEncoder();
@@ -44,21 +46,23 @@ async function getAccessToken(env) {
   return token.value;
 }
 
-async function send(env, device, alertId, actionable = false, batchToken) {
+async function send(env, device, alertId, actionable = false, batchToken, pumpEvent) {
   let outcome = "retry";
   try {
+    const body = pumpEvent?.title ?? (alertId ? "Có cảnh báo mới trong vườn." : "Bạn đã nhận được thông báo thử.");
+    const data = pumpEvent
+      ? { type: "pump", eventId: pumpEvent.id, body, ...(pumpEvent.alert_id && { alertId: pumpEvent.alert_id }) }
+      : alertId ? { type: "alert", alertId, ...(actionable && { sprayActions: "1" }) } : { type: "test" };
     const response = await fetch(
       `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(env.FCM_PROJECT_ID)}/messages:send`, {
         method: "POST",
         headers: { Authorization: "Bearer " + (batchToken ?? await getAccessToken(env)), "Content-Type": "application/json" },
         body: JSON.stringify({ message: {
           fid: device.fid,
-          ...(!actionable && { notification: {
-            title: "PTIT Garden",
-            body: alertId ? "Có cảnh báo mới trong vườn." : "Bạn đã nhận được thông báo thử.",
-          } }),
-          data: alertId ? { type: "alert", alertId, ...(actionable && { sprayActions: "1" }) } : { type: "test" },
-          android: { ttl: "300s", priority: "high", ...(!actionable && { notification: { tag: alertId ?? "test" } }) },
+          ...(!actionable && { notification: { title: "PTIT Garden", body } }),
+          data,
+          android: { ttl: "300s", priority: "high",
+            ...(!actionable && { notification: { tag: pumpEvent?.id ?? alertId ?? "test" } }) },
         } }),
         signal: AbortSignal.timeout(8000),
       },
@@ -67,15 +71,15 @@ async function send(env, device, alertId, actionable = false, batchToken) {
       await response.body?.cancel();
       return "accepted";
     }
-    const data = await response.json().catch(() => ({}));
-    const code = data.error?.details?.find(detail =>
+    const failure = await response.json().catch(() => ({}));
+    const code = failure.error?.details?.find(detail =>
       detail["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError")?.errorCode;
     if (code === "UNREGISTERED") {
       await env.DB.prepare("DELETE FROM mobile_push_devices WHERE id=? AND fid=?")
         .bind(device.id, device.fid).run();
       return "removed";
     }
-    console.warn("FCM rejected message", response.status, data.error?.status ?? "unknown");
+    console.warn("FCM rejected message", response.status, failure.error?.status ?? "unknown");
     if (![401, 403, 429].includes(response.status) && response.status < 500) outcome = "failed";
     if (response.status === 401) accessToken = undefined;
   } catch (error) {
@@ -138,13 +142,15 @@ async function deliverAlert(env, row, now, token) {
   if (!job) return;
   const device = await db.prepare("SELECT id,fid,installation_id FROM mobile_push_devices WHERE id=?").bind(row.device_id).first();
   if (!device) return;
-  const actionable = env.SPRAY_ACTION_NOTIFICATIONS === "1" && Boolean(await db.prepare(`
+  const pumpEvent = row.alert_id.startsWith("pump:") ? await db.prepare(
+    "SELECT id,alert_id,title FROM pump_events WHERE id=?").bind(row.alert_id.slice(5)).first() : null;
+  const actionable = !pumpEvent && env.SPRAY_ACTION_NOTIFICATIONS === "1" && Boolean(await db.prepare(`
     SELECT 1 FROM mobile_spray_actions WHERE installation_id=?
     AND EXISTS(SELECT 1 FROM plant_health_alerts a JOIN images i ON i.image_id=a.image_id
       WHERE a.id=? AND a.kind='pest' AND i.deleted_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM spray_decisions WHERE alert_id=a.id))`)
     .bind(device.installation_id, row.alert_id).first());
-  const outcome = await send(env, device, row.alert_id, actionable, token);
+  const outcome = await send(env, device, row.alert_id, actionable, token, pumpEvent);
   await db.prepare(`UPDATE mobile_push_deliveries SET claim=NULL,completed_at=?,next_attempt_at=?
     WHERE device_id=? AND alert_id=? AND claim=?`).bind(
     outcome !== "retry" || job.attempts >= 4 ? Date.now() : null,
@@ -162,6 +168,10 @@ export async function deliverMobileAlerts(env) {
       SELECT d.id,a.id,a.triggered_at,?
       FROM garden_alerts a JOIN mobile_push_devices d ON d.enabled_at<=a.triggered_at
       WHERE a.triggered_at BETWEEN ? AND ?`).bind(now, now - DAY, now),
+    db.prepare(`INSERT OR IGNORE INTO mobile_push_deliveries(device_id,alert_id,created_at,next_attempt_at)
+      SELECT d.id,'pump:'||e.id,e.triggered_at,? FROM pump_events e
+      JOIN mobile_push_devices d ON d.enabled_at<=e.triggered_at AND d.owner=?
+      WHERE e.triggered_at BETWEEN ? AND ?`).bind(now, ADMIN_USERNAME, now - DAY, now),
   ]);
   const { results } = await db.prepare(`SELECT device_id,alert_id FROM mobile_push_deliveries
     WHERE completed_at IS NULL AND next_attempt_at<=? ORDER BY next_attempt_at LIMIT 8`).bind(now).all();

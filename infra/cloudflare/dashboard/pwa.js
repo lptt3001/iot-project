@@ -3,11 +3,21 @@
 (() => {
   const activeStates = new Set(["queued", "claimed", "running", "stopping"]);
   const labels = {
-    queued: "Đang chờ bộ điều khiển", claimed: "Thiết bị đã nhận lệnh",
+    queued: "Chờ giao lệnh", claimed: "Đã giao lệnh",
     running: "Thiết bị báo đang chạy", stopping: "Đang chờ thiết bị dừng",
-    completed: "Hoàn thành", stopped: "Đã dừng", expired: "Hết hạn / mất phản hồi",
+    completed: "Thiết bị xác nhận hoàn thành", stopped: "Thiết bị xác nhận đã dừng", expired: "Hết hạn",
+  };
+  const reasons = {
+    RAIN_WET: "Cảm biến mưa ướt", RAIN_STALE: "Số đo mưa đã cũ",
+    RAIN_UNKNOWN: "Chưa có số đo mưa hợp lệ", LOCAL_RAIN: "Trạm phát hiện cảm biến mưa ướt",
+    POLL_FAILED: "Trạm mất kết nối", TIMER_ERROR: "Lỗi hẹn giờ trên trạm",
+    OPERATOR_STOP: "Người vận hành yêu cầu dừng", AUTOMATIC_DISABLED: "Đã tắt phun tự động",
+    DEMO_DISABLED: "Phun nước thử chưa được mở",
   };
   const panels = [...document.querySelectorAll("[data-pump]")];
+  const waterForms = [...document.querySelectorAll("[data-water]")];
+  const waterRequests = new WeakMap();
+  const ml = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 });
   let busy = false;
   let refreshing = false;
   let latest = null;
@@ -21,6 +31,25 @@
   const test = document.querySelector("#push-test");
   const disable = document.querySelector("#push-disable");
   const install = document.querySelector("#pwa-install");
+  function runLabel(row) {
+    if (row.state === "expired" && row.claimed_at != null) {
+      return row.device_outcome
+        ? `Hết hạn · xác nhận muộn: ${row.device_outcome === "completed" ? "hoàn thành" : "đã dừng"}`
+        : "Mất xác nhận từ thiết bị";
+    }
+    if (row.state === "stopped" && !row.device_outcome) {
+      return row.water_ml === 0 ? "Đã hủy trước khi giao" : "Đã dừng";
+    }
+    return labels[row.state] ?? row.state;
+  }
+
+  function waterSummary(water) {
+    if (!water?.refill || !water.calibration) return "Chưa đủ dữ liệu. Hãy ghi lần châm và hiệu chuẩn phun.";
+    const status = [`Còn khoảng ${ml.format(water.remaining_ml)} mL · ${water.remaining_runs} lượt chuẩn`];
+    if (water.needs_reconciliation) status.push("Cần đối chiếu lượng nước của lượt chưa rõ");
+    if (water.low) status.push("Sắp hết nước");
+    return status.join(" · ");
+  }
 
   function renderPumps() {
     for (const panel of panels) {
@@ -31,24 +60,77 @@
       panel.querySelector("[data-controller]").textContent = latest
         ? latest.online ? "Bộ điều khiển trực tuyến" : "Bộ điều khiển ngoại tuyến"
         : "Chưa đọc được bộ điều khiển";
-      panel.querySelector(".pump-state").textContent = active ? labels[active.state] : latest
-        ? rows.length ? "Lần gần nhất · " + labels[rows[0].state] : "Chưa có lệnh"
+      panel.querySelector(".pump-state").textContent = active ? runLabel(active) : latest
+        ? rows.length ? "Lần gần nhất · " + runLabel(rows[0]) : "Chưa có lệnh"
         : "Hãy kiểm tra kết nối hoặc cấu hình D1.";
-      panel.querySelector("[type=submit]").disabled = busy || !latest?.online || any;
+      const guard = latest?.spray_guard;
+      const blocked = mode === "spray" && (!guard?.allows_start || !latest?.spray_demo_available);
+      if (mode === "spray") panel.querySelector("[data-spray-guard]").textContent =
+        guard?.detail ?? (latest?.spray_demo_available ? "Mẫu mưa mới nhất xác nhận khô."
+          : latest ? "Máy chủ chưa mở phun nước thử." : "Chưa đọc được trạng thái mưa.");
+      panel.querySelector("[type=submit]").disabled = busy || !latest?.online || any || blocked;
       panel.querySelector("[data-stop]").disabled = busy || (latest !== null && !active);
       const list = document.querySelector(`[data-history="${mode}"]`);
       list.replaceChildren(...(rows.length ? rows : [null]).map(row => {
         const item = document.createElement("li");
-        item.textContent = row
-          ? `${date(row.requested_at)} · ${row.seconds} giây đã yêu cầu · ${labels[row.state]} · ${row.requested_by}`
-          : latest ? "Chưa có lượt nào." : "Lịch sử chưa sẵn sàng.";
+        if (row) {
+          const detail = [date(row.requested_at), `${row.seconds} giây yêu cầu`, runLabel(row), row.requested_by];
+          if (row.stop_requested_at != null) detail.push(`Yêu cầu dừng lúc ${date(row.stop_requested_at)}`);
+          for (const reason of new Set([reasons[row.reason_code], reasons[row.device_reason_code]])) {
+            if (reason) detail.push(reason);
+          }
+          if (row.actual_on_ms != null) detail.push(`Relay bật ${row.actual_on_ms} ms`);
+          if (mode === "spray" || latest.water?.refill?.shared) {
+            if (row.water_ml != null) detail.push(`${ml.format(row.water_ml)} mL`);
+            else if (!activeStates.has(row.state)) detail.push("Lượng nước chưa xác định");
+          }
+          item.textContent = detail.join(" · ");
+        } else item.textContent = latest ? "Chưa có lượt nào." : "Lịch sử chưa sẵn sàng.";
         return item;
       }));
     }
+    document.querySelector("[data-water-summary]").textContent =
+      latest ? waterSummary(latest.water) : "Chưa đọc được số liệu bình nước.";
     const raw = state.data?.devices?.[0]?.soil_raw;
     document.querySelector("[data-soil]").textContent = raw == null
       ? "Chưa có số đo đất." : `Đất ${raw} ADC · Giá trị cảm biến thô`;
   }
+
+  async function saveWater(form) {
+    const data = new FormData(form);
+    const calibration = form.dataset.water === "calibration";
+    const body = calibration
+      ? { mode: data.get("mode"), standard_ms: Number(data.get("seconds")) * 1000,
+          samples_ml: data.getAll("sample").map(Number), linear: data.has("linear") }
+      : { initial_ml: Number(data.get("initial")), low_ml: Number(data.get("low")), shared: data.has("shared") };
+    const payload = JSON.stringify(body);
+    if (waterRequests.get(form)?.payload !== payload) {
+      waterRequests.set(form, { payload, id: crypto.randomUUID() });
+    }
+    const button = form.querySelector("[type=submit]");
+    button.disabled = true;
+    try {
+      const water = await api("/api/pumps/water/" + form.dataset.water, {
+        method: "POST", body: { ...body, request_id: waterRequests.get(form).id },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (latest) latest = { ...latest, water };
+      waterRequests.delete(form);
+      form.reset();
+      toast(calibration ? "Đã lưu hiệu chuẩn." : "Đã ghi lần châm nước.");
+      renderPumps();
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+      refreshPumps();
+    }
+  }
+
+  for (const form of waterForms) form.addEventListener("submit", event => {
+    event.preventDefault();
+    saveWater(form);
+  });
 
   async function refreshPumps() {
     if (document.hidden || refreshing || busy || !["irrigation", "spray"].includes(state.page)) return;

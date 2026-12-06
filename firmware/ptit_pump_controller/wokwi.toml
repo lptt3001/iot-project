@@ -1,0 +1,4 @@
+[wokwi]
+version = 1
+firmware = ".wokwi-build/ptit_pump_controller.ino.bin"
+elf = ".wokwi-build/ptit_pump_controller.ino.elf"

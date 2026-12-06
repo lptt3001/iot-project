@@ -46,3 +46,4 @@ firmware/ptit_pump_controller/pump_config.h
 /.chart-data-*/
 /tmp/
 /infra/cloudflare/tmp/
+firmware/ptit_pump_controller/.wokwi-build/

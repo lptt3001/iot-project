@@ -4,6 +4,8 @@
 
 Repo công khai chỉ gồm mã nguồn, model cần thiết và tài liệu. Thông tin Wi-Fi, bot Telegram, tài khoản, cơ sở dữ liệu, ảnh trạm và kết quả kiểm tra riêng được giữ ngoài Git. Xem [cấu trúc và dữ liệu lưu ngoài repo](docs/PROJECT_STRUCTURE.md).
 
+[Chạy mô phỏng cảm biến, camera và bơm trên web PTIT Garden](docs/MO_PHONG_PHAN_CUNG.md).
+
 ## Tìm file theo chức năng
 
 | Phần | Điểm bắt đầu |

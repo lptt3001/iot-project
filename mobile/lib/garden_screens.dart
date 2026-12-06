@@ -21,6 +21,70 @@ String timeLabel(Object? value) {
       '${pad(timestamp.day)}/${pad(timestamp.month)}/${timestamp.year}';
 }
 
+const _runReasons = {
+  'RAIN_WET': 'Cảm biến mưa ướt',
+  'RAIN_STALE': 'Số đo mưa đã cũ',
+  'RAIN_UNKNOWN': 'Chưa có số đo mưa hợp lệ',
+  'LOCAL_RAIN': 'Trạm phát hiện cảm biến mưa ướt',
+  'POLL_FAILED': 'Trạm mất kết nối',
+  'TIMER_ERROR': 'Lỗi hẹn giờ trên trạm',
+  'OPERATOR_STOP': 'Người vận hành yêu cầu dừng',
+  'AUTOMATIC_DISABLED': 'Đã tắt phun tự động',
+  'DEMO_DISABLED': 'Phun nước thử chưa được mở',
+};
+const _activeRunStates = {'queued', 'claimed', 'running', 'stopping'};
+
+String _runLabel(Json run, Object? state) => switch (state) {
+  'queued' => 'Chờ giao lệnh',
+  'claimed' => 'Đã giao lệnh',
+  'running' => 'Thiết bị báo đang chạy',
+  'stopping' => 'Đã yêu cầu dừng · Đang chờ xác nhận',
+  'stopped' when run['device_outcome'] == 'stopped' =>
+    'Thiết bị xác nhận đã dừng',
+  'stopped' when run['water_ml'] == 0 => 'Đã hủy trước khi giao',
+  'stopped' => 'Đã dừng',
+  'completed' => 'Thiết bị xác nhận hoàn thành',
+  'expired' when run['device_outcome'] == 'completed' =>
+    'Hết hạn · Xác nhận muộn: hoàn thành',
+  'expired' when run['device_outcome'] == 'stopped' =>
+    'Hết hạn · Xác nhận muộn: đã dừng',
+  'expired' when run['claimed_at'] != null => 'Mất xác nhận từ thiết bị',
+  'expired' => 'Hết hạn',
+  _ => 'Đang chờ',
+};
+
+String _runDetail(Json run, Object? state, {required bool waterTracked}) {
+  final reasons = {
+    _runReasons[run['reason_code']],
+    _runReasons[run['device_reason_code']],
+  }.whereType<String>();
+  return [
+    if (run['stop_requested_at'] != null)
+      'Yêu cầu dừng lúc ${timeLabel(run['stop_requested_at'])}',
+    ...reasons,
+    if (run['actual_on_ms'] case final num ms) 'Relay bật $ms ms',
+    if (waterTracked)
+      if (run['water_ml'] case final num ml)
+        '${ml.toStringAsFixed(1)} mL'
+      else if (!_activeRunStates.contains(state))
+        'Lượng nước chưa xác định',
+  ].join(' · ');
+}
+
+String _waterSummary(Json water) {
+  final ml = water['remaining_ml'];
+  final runs = water['remaining_runs'];
+  if (ml is! num || runs is! int) {
+    return 'Chưa đủ dữ liệu. Cần ghi lần châm và hiệu chuẩn phun.';
+  }
+  return [
+    'Còn khoảng ${ml.toStringAsFixed(1)} mL · $runs lượt chuẩn',
+    if (water['needs_reconciliation'] == true)
+      'Cần đối chiếu lượng nước của lượt chưa rõ',
+    if (water['low'] == true) 'Sắp hết nước',
+  ].join('\n');
+}
+
 class ErrorPanel extends StatelessWidget {
   const ErrorPanel({super.key, required this.message, required this.retry});
   final String message;
@@ -468,6 +532,7 @@ class _AlertDetailState extends State<AlertDetail> {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(errorText(error))));
+        setState(() => _alert = _load());
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -497,10 +562,19 @@ class _AlertDetailState extends State<AlertDetail> {
         final seconds = (spray['seconds'] as int?) ?? 5;
         final canDecide = spray['can_manage'] == true && decision == null;
         final eligible = spray['eligible'] == 1;
+        final guard = object(spray['spray_guard']);
+        final guardReason = guard['detail'];
+        final skippedReason = _runReasons[spray['automatic_block_reason']];
+        final canApprove =
+            eligible &&
+            spray['spray_demo_available'] == true &&
+            guard['allows_start'] == true;
+        final runState = spray['run_state'];
+        final runDetail = _runDetail(spray, runState, waterTracked: true);
         final selected = widget.initialDecision;
         if (!_handledInitial && selected != null) {
           _handledInitial = true;
-          if (canDecide && (selected == 'reject' || eligible)) {
+          if (canDecide && (selected == 'reject' || canApprove)) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) unawaited(_decide(selected, seconds));
             });
@@ -539,23 +613,28 @@ class _AlertDetailState extends State<AlertDetail> {
                       ? 'Đang chờ quyết định'
                       : 'Cảnh báo đã hết thời hạn phun thử hoặc ảnh không còn.',
               }),
-              if (spray['run_state'] case final String runState)
-                Text(
-                  'Thiết bị: ${switch (runState) {
-                    'completed' => 'Hoàn thành',
-                    'running' => 'Đang chạy',
-                    'stopped' => 'Đã dừng',
-                    'stopping' => 'Đang dừng',
-                    'expired' => 'Hết hạn',
-                    _ => 'Đang chờ',
-                  }}',
-                ),
+              if (spray['decided_by'] case final String actor)
+                Text('$actor · ${timeLabel(spray['decided_at'])}'),
+              if (runState != null) ...[
+                Text(_runLabel(spray, runState)),
+                if (runDetail.isNotEmpty) Text(runDetail),
+                if (spray['run_id'] case final String runId)
+                  Text('Mã lượt $runId'),
+              ],
+              if (canDecide && guardReason is String) Text(guardReason),
+              if (canDecide &&
+                  guard['allows_start'] == true &&
+                  spray['spray_demo_available'] != true)
+                const Text('Máy chủ chưa mở phun nước thử.'),
+              if (decision == null && skippedReason != null)
+                Text('Đã bỏ qua phun tự động · $skippedReason'),
+              const Text('Chưa đo gió'),
               if (canDecide)
                 Wrap(
                   spacing: 8,
                   children: [
                     FilledButton(
-                      onPressed: _busy || !eligible
+                      onPressed: _busy || !canApprove
                           ? null
                           : () => _decide('approve', seconds),
                       child: const Text('Chấp nhận phun'),
@@ -568,7 +647,7 @@ class _AlertDetailState extends State<AlertDetail> {
                     ),
                   ],
                 ),
-              if (spray['run_state'] != null)
+              if (runState != null || canDecide)
                 OutlinedButton(
                   onPressed: _busy
                       ? null
@@ -689,16 +768,6 @@ class PumpScreen extends StatefulWidget {
 }
 
 class _PumpScreenState extends State<PumpScreen> {
-  static const _active = {'queued', 'claimed', 'running', 'stopping'};
-  static const _status = {
-    'queued': 'Đang chờ',
-    'claimed': 'Thiết bị đã nhận',
-    'running': 'Đang chạy',
-    'stopping': 'Đang dừng',
-    'stopped': 'Đã dừng',
-    'completed': 'Hoàn tất',
-    'expired': 'Hết hạn',
-  };
   final _seconds = TextEditingController(text: '5');
   Timer? _timer;
   Json? _data;
@@ -813,11 +882,19 @@ class _PumpScreenState extends State<PumpScreen> {
   Widget build(BuildContext context) {
     final history = rows(_data?[_mode]);
     final all = [...rows(_data?['irrigation']), ...rows(_data?['spray'])];
-    final isActive = history.any((run) => _active.contains(run['state']));
+    final isActive = history.any(
+      (run) => _activeRunStates.contains(run['state']),
+    );
+    final guard = object(_data?['spray_guard']);
+    final water = object(_data?['water']);
+    final waterTracked = widget.spray || object(water['refill'])['shared'] == 1;
     final canStart =
         _data?['online'] == true &&
         _error == null &&
-        !all.any((run) => _active.contains(run['state']));
+        !all.any((run) => _activeRunStates.contains(run['state'])) &&
+        (!widget.spray ||
+            (guard['allows_start'] == true &&
+                _data?['spray_demo_available'] == true));
     return RefreshIndicator(
       onRefresh: _reload,
       child: ListView(
@@ -828,6 +905,22 @@ class _PumpScreenState extends State<PumpScreen> {
           if (_error case final error?)
             ErrorPanel(message: error, retry: _reload),
           if (_data == null && _error == null) const LinearProgressIndicator(),
+          if (widget.spray && _data != null) ...[
+            Card(
+              child: ListTile(
+                title: const Text('Mưa và gió'),
+                subtitle: Text(
+                  '${guard['detail'] ?? (_data?['spray_demo_available'] == true ? 'Mẫu mưa mới nhất xác nhận khô.' : 'Máy chủ chưa mở phun nước thử.')}\nChưa đo gió',
+                ),
+              ),
+            ),
+            Card(
+              child: ListTile(
+                title: const Text('Bình nước'),
+                subtitle: Text(_waterSummary(water)),
+              ),
+            ),
+          ],
           if (_data != null)
             Card(
               child: ListTile(
@@ -878,10 +971,13 @@ class _PumpScreenState extends State<PumpScreen> {
           for (final run in history)
             ListTile(
               title: Text(
-                '${_status[run['state']] ?? run['state']} · ${run['seconds']} giây',
+                '${_runLabel(run, run['state'])} · ${run['seconds']} giây yêu cầu',
               ),
               subtitle: Text(
-                '${timeLabel(run['requested_at'])} · ${run['requested_by'] ?? '—'}',
+                [
+                  '${timeLabel(run['requested_at'])} · ${run['requested_by'] ?? '—'}',
+                  _runDetail(run, run['state'], waterTracked: waterTracked),
+                ].where((line) => line.isNotEmpty).join('\n'),
               ),
             ),
         ],

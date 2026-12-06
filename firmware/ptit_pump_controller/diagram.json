@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "author": "PTIT Garden",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-esp32-devkit-v1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-led",
+      "id": "relay",
+      "top": -6,
+      "left": -133,
+      "attrs": {
+        "color": "green",
+        "label": "Relay tưới / phun"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "rRelay",
+      "top": 20,
+      "left": -90,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "rain",
+      "top": 96,
+      "left": -124,
+      "attrs": {
+        "label": "Khô / Ướt"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp:25",
+      "rRelay:2",
+      "green",
+      []
+    ],
+    [
+      "rRelay:1",
+      "relay:A",
+      "green",
+      []
+    ],
+    [
+      "relay:C",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "rain:1",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "rain:2",
+      "esp:14",
+      "blue",
+      []
+    ],
+    [
+      "rain:3",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "esp:TX0",
+      "$serialMonitor:RX",
+      "",
+      []
+    ]
+  ],
+  "dependencies": {}
+}

@@ -1,0 +1,40 @@
+# Mô phỏng phần cứng PTIT Garden
+
+Bản demo dùng chính web Cloudflare của dự án với Worker và D1 cục bộ. Trạm ảo gửi số đo qua HTTP, camera ảo trả một ảnh JPEG mẫu của dự án và bộ bơm ảo phản hồi bằng hợp đồng API của ESP32. Dữ liệu demo nằm trong `.runtime/hardware-demo` và trang hiển thị nhãn **Mô phỏng phần cứng**.
+
+## Chạy và trình bày
+
+Từ thư mục gốc, với Python 3, Node.js và Wrangler hoặc npm/npx:
+
+```powershell
+python scripts/hardware_demo.py --verify
+```
+
+Mở <http://localhost:8791/login>. Tài khoản demo là `garden`, mật khẩu `ptit-demo-2026`. Dừng bằng Ctrl+C nếu chạy từ terminal. Dùng `--scenario wet` để trình diễn khóa phun theo mưa. Kịch bản mặc định `humid` dùng ngưỡng một phút trong D1 cục bộ để lên cảnh báo ngay khi trình bày.
+
+1. Xem số đo cập nhật ở **Tổng quan** và cảnh báo ẩm trong **Cảnh báo**.
+2. Vào **Tưới tiêu**, nhập 5 giây và bắt đầu. Lịch sử chuyển sang **Hoàn thành** khi bộ bơm ảo tự tắt.
+3. Vào **Phun phòng trừ sâu**, chọn phun nước thử 15 giây và xác nhận. Bấm **Dừng** khi đang chạy để thấy trạng thái **Đã dừng**.
+4. Vào **Camera** và gửi lệnh chụp từ trạm. Camera ảo nhận lệnh và gửi JPEG mẫu lên thư viện.
+5. Cờ `--verify` chạy bơm Python với các mẫu khô rồi ướt để kiểm tra relay ảo dừng, từ chối lệnh phun mới, số đo thời gian bật và khoản nước theo mã lượt.
+
+## Firmware và mạch thử
+
+| Thành phần | Thiết kế |
+| --- | --- |
+| ESP32-CAM | Firmware `firmware/ptit_cloud_camera` đọc cảm biến, gửi số đo và ảnh, nhận lệnh chụp. |
+| ESP32 DevKit | Firmware `firmware/ptit_pump_controller` hỏi lệnh khoảng mỗi giây, nhận tối đa một lượt hoạt động và xác nhận chạy, hoàn thành hoặc dừng. Hồ sơ thiết bị thật dùng HTTPS và CA tin cậy. |
+| Một đầu ra | GPIO25 → điện trở 220 Ω → LED đại diện relay tưới và phun. Cathode về GND. Công tắc GPIO14 chọn 3,3 V (khô) hoặc GND (ướt). |
+| Chuyển sang thiết bị thật | Dùng `pump_config.h` riêng theo mẫu, kiểm tra trước trên LED, sau đó nối ngõ điều khiển công suất theo mạch và nguồn của bơm. |
+
+## Chạy đúng firmware trên Wokwi
+
+Cài ESP32 Arduino core và ArduinoJson 7, chạy `scripts/build_pump_firmware.ps1 -Wokwi`. Mở thư mục `firmware/ptit_pump_controller` trong Wokwi for VS Code. Sơ đồ và cấu hình có sẵn trong `diagram.json` và `wokwi.toml`.
+
+Khởi động lại demo với `python scripts/hardware_demo.py --external-pump` ở cổng mặc định 8791. Bật Wokwi Private IoT Gateway để firmware vào Wi-Fi `Wokwi-GUEST` và gọi `host.wokwi.internal:8791`. Lúc này LED trong mạch ảo sẽ biểu diễn lệnh từ web. Chế độ chạy mặc định dùng bơm Python nên không cần Wokwi hay thiết bị thật. [Tài liệu mạng Wokwi](https://docs.wokwi.com/guides/esp32-wifi).
+
+Chọn khô và tạo lượt phun 15 giây. Khi LED sáng, chuyển công tắc sang ướt. Firmware theo dõi GPIO14 bằng bộ định thời 10 ms riêng với HTTP, cắt đầu ra và báo `LOCAL_RAIN` cùng thời gian relay bật cho Worker. Có thể lặp bài thử ở chế độ tưới để kiểm tra công tắc mưa không chặn tưới.
+
+## Kiểm tra trên bàn với nước sạch
+
+Đo đầu ra relay ở lúc khởi động, khi chạy và khi tắt. Xác nhận đồng thời mức GPIO14 trên bo camera gửi số đo và trên bo điều khiển relay. Với hai bo, dùng sơ đồ đi dây có chung GND và tín hiệu DO tương thích 3,3 V, hoặc hai ngõ đo độc lập theo thiết kế của nhóm. Khi bắt đầu từ cảnh báo, lưu mã cảnh báo, mã lượt, giờ làm ướt, trạng thái relay, `actual_on_ms` và lượng nước đo bằng cốc hứng. Đo ít nhất ba lượt cùng cấu hình ống, nguồn và béc trước khi nhập hiệu chuẩn. Ghi thời gian phản ứng và khoảng phun đo được ở riêng biên bản thử thiết bị thật.

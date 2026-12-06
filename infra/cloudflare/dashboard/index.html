@@ -51,8 +51,36 @@
  <div class="page-heading"><div><h1>Phòng trừ sâu hại</h1><p class="subtitle">Xem cảnh báo và điều khiển mẫu phun nước theo yêu cầu.</p></div><a class="button secondary" href="#alerts">Xem cảnh báo</a></div>
  <article class="card pump-panel" data-pump="spray">
   <div class="card-heading"><div><h2>Bơm phun</h2><p>Kiểm tra khu vực trước khi vận hành mẫu.</p></div><span data-controller>Đang kiểm tra</span></div>
+  <p data-spray-guard role="status"></p>
+  <p>Chưa đo gió</p>
   <p class="pump-state" role="status"></p>
   <form data-dashboard-admin hidden><label>Thời lượng phun (giây)<input name="seconds" type="number" min="1" max="30" value="5" required></label><label class="check-row"><input name="confirmed" type="checkbox" required> Tôi đã kiểm tra khu vực và dùng nước sạch để demo.</label><div class="actions"><button class="button" type="submit">Bắt đầu phun thử</button><button class="button secondary" type="button" data-stop>Dừng phun</button></div></form>
+ </article>
+ <article class="card pump-panel">
+  <h2>Bình nước</h2>
+  <p data-water-summary role="status">Đang đọc số liệu bình nước…</p>
+  <details data-dashboard-admin hidden>
+   <summary>Ghi hiệu chuẩn và châm nước</summary>
+   <div class="two-columns">
+    <form data-water="calibration">
+     <h3>Hiệu chuẩn</h3>
+     <label>Chế độ<select name="mode"><option value="spray">Phun</option><option value="irrigation">Tưới</option></select></label>
+     <label>Thời lượng chuẩn (giây)<input name="seconds" type="number" min="1" max="30" value="5" required></label>
+     <label>Lượt đo 1 (mL)<input name="sample" type="number" min="1" max="1000000" step="any" required></label>
+     <label>Lượt đo 2 (mL)<input name="sample" type="number" min="1" max="1000000" step="any" required></label>
+     <label>Lượt đo 3 (mL)<input name="sample" type="number" min="1" max="1000000" step="any" required></label>
+     <label class="check-row"><input name="linear" type="checkbox"> Đã kiểm tra lưu lượng có thể quy đổi theo thời gian.</label>
+     <button class="button secondary" type="submit">Lưu hiệu chuẩn</button>
+    </form>
+    <form data-water="refill">
+     <h3>Châm nước</h3>
+     <label>Lượng sau khi châm (mL)<input name="initial" type="number" min="1" max="1000000" required></label>
+     <label>Ngưỡng nhắc châm (mL)<input name="low" type="number" min="0" max="999999" required></label>
+     <label class="check-row"><input name="shared" type="checkbox"> Bình dùng chung cho tưới và phun.</label>
+     <button class="button secondary" type="submit">Ghi lần châm</button>
+    </form>
+   </div>
+  </details>
  </article>
  <article class="card pump-history"><h2>Lịch sử phun</h2><ul data-history="spray"></ul></article>
 </section>

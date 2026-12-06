@@ -1,4 +1,5 @@
 import webpush from "web-push";
+import { ADMIN_USERNAME } from "./dashboard-auth.js";
 
 export function pushConfigured(env) {
   return Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT);
@@ -71,7 +72,8 @@ async function sendPush(env, endpoint, eventKey) {
   try {
     const data = webpush.generateRequestDetails(
       { endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
-      JSON.stringify({ title: "PTIT Garden", body: row.alert_id ? "Có cảnh báo mới trong vườn." : row.title, alertId: row.alert_id }),
+      JSON.stringify({ title: "PTIT Garden",
+        body: row.event_key.startsWith("alert:") ? "Có cảnh báo mới trong vườn." : row.title, alertId: row.alert_id }),
       { TTL: 300, vapidDetails: {
         subject: env.VAPID_SUBJECT, publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY,
       } },
@@ -106,6 +108,10 @@ export async function deliverGardenPush(env) {
       SELECT 'alert:'||a.id,s.endpoint,a.title,a.id,a.triggered_at,?
       FROM garden_alerts a JOIN push_subscriptions s ON s.enabled_at<=a.triggered_at
       WHERE a.triggered_at BETWEEN ? AND ?`).bind(now, now - 86400000, now),
+    db.prepare(`INSERT OR IGNORE INTO push_deliveries(event_key,endpoint,title,alert_id,created_at,next_attempt_at)
+      SELECT 'pump:'||e.id,s.endpoint,e.title,e.alert_id,e.triggered_at,? FROM pump_events e
+      JOIN push_subscriptions s ON s.enabled_at<=e.triggered_at AND s.owner=?
+      WHERE e.triggered_at BETWEEN ? AND ?`).bind(now, ADMIN_USERNAME, now - 86400000, now),
   ]);
   const { results } = await db.prepare(`SELECT endpoint,event_key FROM push_deliveries
     WHERE sent_at IS NULL AND failed_at IS NULL AND attempts<4 AND next_attempt_at<=?

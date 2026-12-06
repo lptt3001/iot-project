@@ -22,7 +22,7 @@ Future<void> createGardenChannel() async {
 
 String? notificationAlertId(RemoteMessage message) {
   final id = message.data['alertId'];
-  return message.data['type'] == 'alert' &&
+  return const {'alert', 'pump'}.contains(message.data['type']) &&
           id is String &&
           RegExp(r'^[a-zA-Z0-9-]{1,100}$').hasMatch(id)
       ? id
@@ -30,7 +30,16 @@ String? notificationAlertId(RemoteMessage message) {
 }
 
 String? actionableAlert(RemoteMessage message) =>
-    message.data['sprayActions'] == '1' ? notificationAlertId(message) : null;
+    message.data['type'] == 'alert' && message.data['sprayActions'] == '1'
+    ? notificationAlertId(message)
+    : null;
+
+String? pumpNotificationText(RemoteMessage message) {
+  final body = message.data['body'];
+  return message.data['type'] == 'pump' && body is String && body.length <= 250
+      ? body
+      : null;
+}
 
 int _notificationId(String key) {
   var id = 0;
@@ -43,13 +52,18 @@ int _notificationId(String key) {
 Future<void> showGardenNotification(RemoteMessage message) async {
   final id = notificationAlertId(message);
   final isTest = message.data['type'] == 'test';
-  if (id == null && !isTest) return;
+  final pumpText = pumpNotificationText(message);
+  if (id == null && !isTest && pumpText == null) return;
   await gardenNotifications.show(
-    id: _notificationId(id ?? 'test'),
+    id: _notificationId(
+      pumpText != null ? 'pump:${message.data['eventId']}' : id ?? 'test',
+    ),
     title: 'PTIT Garden',
-    body: isTest
-        ? 'Bạn đã nhận được thông báo thử.'
-        : 'Có cảnh báo mới trong vườn.',
+    body:
+        pumpText ??
+        (isTest
+            ? 'Bạn đã nhận được thông báo thử.'
+            : 'Có cảnh báo mới trong vườn.'),
     payload: id,
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(

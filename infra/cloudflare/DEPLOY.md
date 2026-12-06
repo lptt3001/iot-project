@@ -5,10 +5,25 @@ Cloudflare uses its own dashboard overrides and AI assets. Docker keeps `app/sta
 1. Trong `infra/cloudflare`, chạy `npm ci`. Từ thư mục gốc chạy `python scripts/build_cloudflare_assets.py`. Trên D1, áp dụng `pwa.sql` sau các schema hiện có. Ví dụ, khi Wrangler đã nhận đúng cấu hình và tài khoản: `wrangler d1 execute ptit-garden --remote --file=pwa.sql`. Migration thêm bảng, có thể chạy lại.
 2. Tạo một cặp khóa VAPID bằng `npx web-push generate-vapid-keys --json` ở môi trường riêng. Cài ba biến bằng `wrangler secret put` cho từng tên `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` và `VAPID_SUBJECT` (địa chỉ liên hệ thật dạng `mailto:…`). Giữ cặp khóa khi cập nhật ứng dụng để các đăng ký cũ tiếp tục nhận tin. Triển khai Worker với ID D1 thực và `wrangler deploy --keep-vars`.
 3. Android mở URL HTTPS trong Chrome và chọn **Cài đặt ứng dụng**. Trên iPhone iOS 16.4 trở lên, mở Safari, chọn **Chia sẻ → Thêm vào màn hình chính**, rồi mở từ biểu tượng PTIT Garden. Đăng nhập, vào **Ứng dụng & thông báo → Bật thông báo → Gửi thử**. Kiểm tra khi đưa app về nền. Với cảnh báo thật từ cảm biến hoặc AI, bấm vào push để mở chi tiết. D1 là nơi lưu lịch sử cảnh báo. Push chỉ mang thông tin chung trên màn hình khóa. Kênh Telegram hiện tại vẫn hoạt động trong giai đoạn kiểm tra Web Push.
-4. Cài `PUMP_DEVICE_TOKEN` riêng trên Worker. Mở sketch `firmware/ptit_pump_controller/ptit_pump_controller.ino` cho một **ESP32 DevKit riêng**, với Arduino ESP32 và ArduinoJson 7. Sao chép `pump_config.example.h` thành `pump_config.h`, cấu hình Wi-Fi, URL Worker, token tương ứng và CA TLS tin cậy. Kiểm tra trên LED hoặc đầu vào điều khiển chủ động mức cao trước, rồi tích hợp bơm nguồn riêng qua mạch điều khiển phù hợp. Giữ mức tắt ở đầu vào khi ESP32 reset hoặc mất nguồn. Hai chân mặc định là ví dụ cho DevKit, không dùng sơ đồ chân đó cho ESP32-CAM.
+4. Cài `PUMP_DEVICE_TOKEN` riêng trên Worker. Mở sketch `firmware/ptit_pump_controller/ptit_pump_controller.ino` cho một **ESP32 DevKit riêng**, với Arduino ESP32 và ArduinoJson 7. Sao chép `pump_config.example.h` thành `pump_config.h`, cấu hình Wi-Fi, URL Worker, token tương ứng và CA TLS tin cậy. Kiểm tra trước bằng LED. Cấu hình mẫu DevKit dùng một relay chủ động mức cao trên GPIO25 và đọc mưa tại GPIO14. Đối chiếu sơ đồ và giữ mức tắt ở đầu vào mạch điều khiển khi ESP32 reset hoặc mất nguồn.
 5. Mở **Tưới tiêu** hoặc **Phun phòng trừ sâu** bằng admin. Chọn thời lượng, xác nhận nếu phun thử, bắt đầu và thử nút dừng. Firmware dùng giới hạn cứng 30 giây và tắt đầu ra độc lập với vòng chờ mạng. Mỗi lần chỉ có một lệnh hoạt động. Đối chiếu đầu ra thực tế với lịch sử, sau đó thử ngắt Wi-Fi trong lần chạy với nước sạch. Trạng thái trong app là phản hồi từ firmware. Muốn xác minh lưu lượng nước cần cảm biến riêng.
 
 Các chức năng bản mẫu gồm tưới theo thời lượng do admin đặt, phun nước thử có xác nhận, dừng và xem lịch sử riêng. Mục Tưới tiêu hiển thị ADC đất của trạm. Mục Phun dẫn đến danh sách cảnh báo để người vận hành kiểm tra trước khi ra lệnh. Hai chức năng dùng API/đăng nhập hiện tại và các bảng bổ sung trong D1. Worker gửi tin thử ngay, xử lý cảnh báo cảm biến và ảnh khi có dữ liệu mới, và gửi lại theo cron hiện có nếu cần.
+
+### Chặn phun theo mưa và theo dõi bình nước
+
+Đợi bơm kết thúc lượt đang hoạt động. Trên cả DB mới và DB đã triển khai, chạy `spray-policy.sql` và các schema PWA/FCM trước, rồi áp dụng **một lần** `wrangler d1 execute ptit-garden --remote --file=pump-water-safety.sql` trước khi deploy Worker. Nếu cần kiểm tra DB đã cập nhật, chạy `PRAGMA table_info(pump_runs)` và kiểm tra cột `device_reported_at`. Dữ liệu thời gian relay của các lượt cũ để trống.
+
+Chỉ bật `SPRAY_WATER_DEMO=1` khi thử với nước sạch và dây mưa đã được xác nhận. Worker dùng mẫu mới nhất của trạm theo giờ đo, tối đa 30 giây, với `0` là ướt và `1` là khô. Trạm điều khiển relay cũng đọc cảm biến tại chỗ. Khi mất kết nối và sau khi được giao, lịch sử có thể ghi “Mất xác nhận”; báo cáo đến muộn cập nhật kết quả riêng trên chính lượt đó.
+
+| API | Nội dung |
+| --- | --- |
+| `GET /api/pumps`, `GET /api/alerts/{id}/spray` | `spray_guard` mô tả mẫu mưa; kết quả lượt có thời điểm giao/chạy/yêu cầu dừng, kết quả thiết bị và `actual_on_ms` nếu đã đo. |
+| `GET /api/pumps/water` | Mốc châm, hiệu chuẩn phun, lượng nước ước tính và số lượt chuẩn còn lại. Nếu có lượt chưa xác nhận hoặc thiếu phép đo, số dư từ các lượt đã biết cần đối chiếu. |
+| `POST /api/pumps/water/calibration` | Admin gửi `request_id` UUID, `mode`, `standard_ms`, `samples_ml` (ít nhất ba số đo), `linear`. Chỉ bật quy đổi tuyến tính sau khi đo kiểm. |
+| `POST /api/pumps/water/refill` | Admin gửi `request_id` UUID, `initial_ml`, `low_ml`, `shared`. Chờ bơm ngừng trước khi ghi lần châm. Dùng cùng UUID khi gửi lại thao tác. |
+
+Nhập hiệu chuẩn và mốc châm ở **Phòng trừ sâu hại → Bình nước** trên web. Lượt giao cho trạm lưu mã hiệu chuẩn và lần châm đang áp dụng. Với hiệu chuẩn phi tuyến, dùng số đo chuẩn cho lượt hoàn thành đúng thời lượng (cho phép sai số đồng hồ ±50 ms); lượt dừng sớm ở thời lượng khác cần đối chiếu. Nếu tưới dùng chung bình, bật tùy chọn dùng chung và hiệu chuẩn riêng nhánh tưới. Xem [mô phỏng và kiểm tra trên bàn](../../docs/MO_PHONG_PHAN_CUNG.md).
 
 ## Thông báo FCM trên Android
 

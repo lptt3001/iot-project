@@ -7,11 +7,15 @@ import worker from "../infra/cloudflare/src/worker.js";
 import { deliverMobileAlerts } from "../infra/cloudflare/src/mobile-push.js";
 import { runAutomaticSpray } from "../infra/cloudflare/src/spray-policy.js";
 
-test("Android account permissions, FCM test, alert delivery and detail", async t => {
+function fixture(t) {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   db.exec("PRAGMA foreign_keys=ON");
-  for (const file of ["schema", "alerts", "auth", "register", "plant-health", "pwa", "mobile-push", "spray-policy", "spray-policy"]) {
+  for (const file of [
+    "schema", "alerts", "auth", "register", "plant-health", "pwa", "mobile-push", "spray-policy",
+    "pump-water-safety", "camera-requests", "automation", "telegram", "telegram-pairing",
+    "station-startups", "telegram-recipients",
+  ]) {
     db.exec(readFileSync(new URL(`../infra/cloudflare/${file}.sql`, import.meta.url), "utf8"));
   }
   const env = {
@@ -49,21 +53,267 @@ test("Android account permissions, FCM test, alert delivery and detail", async t
     configurable: true, value: (a, b) => timingSafeEqual(new Uint8Array(a), new Uint8Array(b)),
   });
   t.after(() => { delete crypto.subtle.timingSafeEqual; });
-  async function call(path, { method = "GET", cookie, body, csrf = true } = {}) {
+  async function call(path, { method = "GET", cookie, body, csrf = true, token } = {}) {
     const headers = new Headers();
     if (csrf && method !== "GET") headers.set("X-Garden-Request", "1");
     if (cookie) headers.set("Cookie", cookie);
+    if (token) headers.set("Authorization", "Bearer " + token);
     if (body) headers.set("Content-Type", "application/json");
-    return worker.fetch(new Request("https://garden.example" + path, {
+    const pending = [];
+    const result = await worker.fetch(new Request("https://garden.example" + path, {
       method, headers, body: body ? JSON.stringify(body) : undefined,
-    }), env, {});
+    }), env, { waitUntil: promise => pending.push(promise) });
+    await Promise.all(pending);
+    return result;
   }
   async function login(body) {
     const result = await call("/api/login", { method: "POST", body });
     assert.equal(result.status, 200, await result.clone().text());
     return result.headers.get("Set-Cookie").split(";")[0];
   }
+  function pest(id, source = "hardware", at = Date.now(), received = at) {
+    db.prepare("INSERT INTO images(image_id,received_at,jpeg,source) VALUES(?,?,x'ffd8ffd9',?)")
+      .run(id, received, source);
+    db.prepare(`INSERT INTO plant_health_alerts(id,event_key,kind,image_id,title,message,details,triggered_at,next_attempt_at)
+      VALUES(?,?,'pest',?,'Sâu hại','Kiểm tra ảnh','{}',?,?)`).run(id, "pest:" + id, id, at, at);
+  }
+  return { db, env, call, login, pest };
+}
 
+async function pumpFixture(t) {
+  const { db, env, call, login, pest } = fixture(t);
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  Object.assign(env, { DEVICE_TOKEN: "sample-station", PUMP_DEVICE_TOKEN: "sample-pump", SPRAY_WATER_DEMO: "1" });
+  const cookie = await login({ username: "garden", password: env.DASHBOARD_PASSWORD });
+  const api = (path, body, method = "POST") => call(path, body ? { cookie, body, method } : { cookie });
+  const station = "/device/v1/station-001";
+  const poll = async body => {
+    const response = await call(station + "/pumps/poll", { method: "POST", body, token: env.PUMP_DEVICE_TOKEN });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const sample = async (rain, at = clock, id = crypto.randomUUID()) => {
+    const response = await call(station + "/telemetry", { method: "POST", token: env.DEVICE_TOKEN, body: {
+      schema_version: 1, farm_id: "farm-demo", device_id: "station-001", message_id: id,
+      observed_at: new Date(at).toISOString(),
+      measurements: { temperature_c: 23, ...(rain === undefined ? {} : { rain_do: rain }) },
+    } });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const pumps = async () => {
+    const response = await api("/api/pumps");
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const start = (mode = "spray", seconds = 5) =>
+    api("/api/pumps/" + mode, { action: "start", confirmed: true, seconds });
+  const decide = (id, decision = "approve") => api("/api/alerts/" + id + "/spray", { decision, water_confirmed: true });
+  const refill = (data = {}) => api("/api/pumps/water/refill", {
+    request_id: crypto.randomUUID(), initial_ml: 1100, low_ml: 100, shared: false, ...data,
+  });
+  const calibrate = (data = {}) => api("/api/pumps/water/calibration", {
+    request_id: crypto.randomUUID(), mode: "spray", standard_ms: 5000, samples_ml: [48, 50, 52], linear: true, ...data,
+  });
+  await poll({ state: "idle" });
+  return { db, env, api, pest, poll, sample, start, decide, pumps, refill, calibrate,
+    advance: ms => { clock += ms; return clock; } };
+}
+
+async function code(response, status, expected) {
+  const data = await response.json();
+  assert.equal(response.status, status, JSON.stringify(data));
+  assert.equal(data.code, expected);
+  assert.ok(data.detail);
+}
+
+test("Latest station sample gates manual, alert and automatic starts while stop and reject remain available", async t => {
+  const f = await pumpFixture(t);
+  await code(await f.start(), 409, "RAIN_UNKNOWN");
+  assert.equal((await f.api("/api/spray/settings", { automatic: true, water_confirmed: true }, "PUT")).status, 200);
+  f.advance(1000);
+  await f.sample(1);
+  f.pest("approved-once");
+  const approvals = await Promise.all([f.decide("approved-once"), f.decide("approved-once")]);
+  const [first, second] = await Promise.all(approvals.map(response => response.json()));
+  assert.equal(first.decision, "approved");
+  assert.equal(second.run_id, first.run_id);
+  assert.equal(first.seconds, 5);
+  assert.equal((await f.start("irrigation")).status, 409);
+  assert.equal((await f.api("/api/pumps/spray", { action: "stop" })).status, 200);
+  f.advance(1000);
+  f.pest("notified-while-dry");
+  assert.equal((await (await f.api("/api/alerts/notified-while-dry/spray")).json()).spray_guard.state, "dry");
+  f.advance(1000);
+  await f.sample(0);
+  await code(await f.start(), 409, "RAIN_WET");
+  await code(await f.decide("notified-while-dry"), 409, "RAIN_WET");
+  await runAutomaticSpray(f.env);
+  await runAutomaticSpray(f.env);
+  const blocked = await (await f.api("/api/alerts/notified-while-dry/spray")).json();
+  assert.equal(blocked.eligible, 1);
+  assert.equal(blocked.decision, null);
+  assert.equal(blocked.automatic_block_reason, "RAIN_WET");
+  assert.equal(f.db.prepare("SELECT count(*) n FROM spray_block_log WHERE source='automatic'").get().n, 1);
+  f.pest("reject-while-wet");
+  assert.equal((await (await f.decide("reject-while-wet", "reject")).json()).decision, "rejected");
+  assert.equal((await f.start("irrigation")).status, 200);
+  assert.equal((await f.api("/api/pumps/irrigation", { action: "stop" })).status, 200);
+  assert.equal((await f.pumps()).spray.length, 1);
+  f.advance(1000);
+  await f.sample(1);
+  await runAutomaticSpray(f.env);
+  assert.equal((await f.pumps()).spray.length, 1);
+  assert.equal((await (await f.decide("notified-while-dry")).json()).decision, "approved");
+  f.env.SPRAY_WATER_DEMO = "0";
+  await code(await f.start(), 409, "DEMO_DISABLED");
+  assert.equal((await f.api("/api/pumps/spray", { action: "stop" })).status, 200);
+});
+
+test("Rain age is measured at the station, with a 30-second inclusive boundary and no fallback to stale dry data", async t => {
+  const f = await pumpFixture(t);
+  assert.equal((await f.pumps()).spray_guard.state, "unknown");
+  const at = f.advance(0);
+  const id = crypto.randomUUID();
+  await f.sample(1, at, id);
+  f.advance(30000);
+  assert.equal((await f.pumps()).spray_guard.state, "dry");
+  f.advance(1);
+  assert.equal((await f.sample(1, at, id)).duplicate, true);
+  await code(await f.start(), 409, "RAIN_STALE");
+  const late = await f.sample(1, at - 1000);
+  assert.equal(late.duplicate, false);
+  assert.equal((await f.pumps()).spray_guard.observed_at, at);
+  await f.sample(undefined);
+  await code(await f.start(), 409, "RAIN_UNKNOWN");
+  f.advance(1000);
+  await f.sample("1");
+  await code(await f.start(), 409, "RAIN_UNKNOWN");
+  await f.sample(1, f.advance(0) + 1000);
+  await code(await f.start(), 409, "RAIN_UNKNOWN");
+});
+
+test("A new wet sample cancels queued spray and requests a stop after delivery with physical outcome kept separate", async t => {
+  const f = await pumpFixture(t);
+  const dryAt = f.advance(0);
+  await f.sample(1);
+  const queued = (await (await f.start()).json()).spray[0];
+  f.advance(1000);
+  await f.sample(0);
+  assert.deepEqual(await f.poll({ state: "idle" }), { action: "idle" });
+  const canceled = (await f.pumps()).spray.find(run => run.id === queued.id);
+  assert.equal(canceled.state, "stopped");
+  assert.equal(canceled.claimed_at, null);
+  assert.equal(canceled.device_outcome, null);
+  assert.equal(canceled.water_ml, 0);
+  assert.equal(canceled.reason_code, "RAIN_WET");
+  const recovered = f.advance(1000);
+  await f.sample(1);
+  assert.equal((await f.start("spray", 15)).status, 200);
+  const run = await f.poll({ state: "idle" });
+  assert.equal(run.action, "start");
+  assert.equal((await f.poll({ state: "running", id: run.id })).action, "continue");
+  await f.sample(0, dryAt - 1);
+  assert.equal((await f.poll({ state: "running", id: run.id })).action, "continue");
+  f.advance(1000);
+  const wet = await f.sample(0);
+  assert.equal((await f.sample(0, f.advance(0), wet.message_id)).duplicate, true);
+  const waiting = (await f.pumps()).spray[0];
+  assert.equal(waiting.state, "stopping");
+  assert.equal(waiting.device_outcome, null);
+  assert.ok(waiting.stop_requested_at > recovered);
+  assert.equal(waiting.rain_message_id, wet.message_id);
+  assert.equal((await f.poll({ state: "running", id: run.id })).action, "stop");
+  await f.poll({ state: "completed", id: run.id, actual_on_ms: 15000 });
+  await f.poll({ state: "stopped", id: run.id, actual_on_ms: 1200, reason_code: "LOCAL_RAIN" });
+  const done = (await f.pumps()).spray[0];
+  assert.equal(done.state, "completed");
+  assert.equal(done.device_outcome, "completed");
+  assert.equal(done.actual_on_ms, 15000);
+  assert.equal(done.reason_code, "RAIN_WET");
+  assert.equal(f.db.prepare("SELECT count(*) n FROM pump_events WHERE id=?").get("stop-" + run.id).n, 1);
+});
+
+test("Poll rechecks expiry of rain during a run and late confirmation stays linked to the old refill", async t => {
+  const f = await pumpFixture(t);
+  assert.equal((await f.pumps()).water.remaining_runs, null);
+  await f.calibrate();
+  await f.refill({ initial_ml: 400, low_ml: 200 });
+  const dryAt = f.advance(0);
+  await f.sample(1, dryAt - 26000);
+  assert.equal((await f.start("spray", 20)).status, 200);
+  const { id } = await f.poll({ state: "idle" });
+  await f.poll({ state: "running", id });
+  assert.equal((await f.refill()).status, 409);
+  f.advance(4001);
+  assert.deepEqual(await f.poll({ state: "running", id }), { action: "stop", reason_code: "RAIN_STALE" });
+  f.advance(26000);
+  const expired = await f.pumps();
+  assert.equal(expired.spray[0].state, "expired");
+  assert.equal(expired.spray[0].device_outcome, null);
+  assert.equal(expired.water.needs_reconciliation, true);
+  const oldRefill = expired.water.refill.id;
+  await f.refill();
+  await f.poll({ state: "stopped", id, actual_on_ms: 2500, reason_code: "POLL_FAILED" });
+  await f.poll({ state: "stopped", id, actual_on_ms: 2500, reason_code: "POLL_FAILED" });
+  const late = await f.pumps();
+  assert.equal(late.spray[0].state, "expired");
+  assert.equal(late.spray[0].device_outcome, "stopped");
+  assert.equal(late.water.remaining_ml, 1100);
+  assert.deepEqual(
+    { ...f.db.prepare("SELECT refill_id,used_ml FROM pump_water_usage WHERE run_id=?").get(id) },
+    { refill_id: oldRefill, used_ml: 25 },
+  );
+});
+
+test("Water ledger uses measured relay time, tracks shared tanks and deduplicates low-water across more than 20 runs", async t => {
+  const f = await pumpFixture(t);
+  await f.calibrate();
+  const recorded = crypto.randomUUID();
+  await f.refill({ request_id: recorded, shared: true });
+  await f.calibrate({ mode: "irrigation", samples_ml: [10, 10, 10] });
+  await f.sample(1);
+  assert.equal((await f.start("irrigation")).status, 200);
+  const irrigation = await f.poll({ state: "idle" });
+  await f.poll({ state: "completed", id: irrigation.id, actual_on_ms: 5000 });
+  for (let index = 0; index < 21; index++) {
+    f.advance(1);
+    await f.sample(1);
+    assert.equal((await f.start()).status, 200);
+    f.advance(3000);
+    const { id } = await f.poll({ state: "idle" });
+    f.advance(5000);
+    await f.poll({ state: "completed", id, actual_on_ms: 5000 });
+    await f.poll({ state: "completed", id, actual_on_ms: 5000 });
+  }
+  const data = await f.pumps();
+  assert.equal(data.spray.length, 20);
+  assert.equal(data.water.refill.known_used_ml, 1060);
+  assert.equal(data.water.remaining_ml, 40);
+  assert.equal(data.water.remaining_runs, 0);
+  assert.equal(data.water.low, true);
+  assert.equal(f.db.prepare("SELECT count(*) n FROM pump_events WHERE id LIKE 'refill-%'").get().n, 1);
+  await f.refill({ request_id: recorded, shared: true });
+  assert.equal((await f.pumps()).water.remaining_ml, 40);
+  await f.refill({ initial_ml: 500, shared: false });
+  assert.equal((await f.pumps()).water.remaining_runs, 10);
+  await f.calibrate({ linear: false });
+  assert.equal((await f.start()).status, 200);
+  const { id } = await f.poll({ state: "idle" });
+  await f.poll({ state: "stopped", id, actual_on_ms: 1000, reason_code: "LOCAL_RAIN" });
+  let water = (await f.pumps()).water;
+  assert.equal(water.needs_reconciliation, true);
+  assert.equal(water.refill.known_used_ml, 0);
+  assert.equal((await f.start()).status, 200);
+  const legacy = await f.poll({ state: "idle" });
+  await f.poll({ state: "completed", id: legacy.id });
+  water = (await f.pumps()).water;
+  assert.equal(water.refill.unresolved_runs, 2);
+});
+
+test("Android account permissions, FCM test, alert delivery and detail", async t => {
+  const { db, env, call, login, pest } = fixture(t);
   assert.equal((await call("/api/dashboard")).status, 401);
   assert.equal((await call("/api/mobile-push")).status, 401);
   const admin = await login({ username: "garden", password: env.DASHBOARD_PASSWORD });
@@ -77,6 +327,9 @@ test("Android account permissions, FCM test, alert delivery and detail", async t
   assert.equal((await call("/api/pumps", { cookie: member })).status, 200);
   const irrigation = { method: "POST", body: { action: "start", seconds: 5 } };
   assert.equal((await call("/api/pumps/irrigation", { ...irrigation, cookie: member })).status, 403);
+  assert.equal((await call("/api/pumps/spray", { ...irrigation, cookie: member,
+    body: { ...irrigation.body, confirmed: true } })).status, 403);
+  assert.equal((await call("/api/pumps/water/refill", { ...irrigation, cookie: member })).status, 403);
   assert.equal((await call("/api/pumps/irrigation", { ...irrigation, cookie: admin, csrf: false })).status, 403);
   db.prepare("INSERT INTO pump_controller VALUES(1,?)").run(Date.now());
   assert.equal((await call("/api/pumps/spray", { ...irrigation, cookie: admin })).status, 422);
@@ -140,17 +393,13 @@ test("Android account permissions, FCM test, alert delivery and detail", async t
   const decide = (id, cookie, decision) => call("/api/alerts/" + id + "/spray", {
     method: "POST", cookie, body: { decision, water_confirmed: true },
   });
-  function pest(id, source = "hardware", at = Date.now(), received = at) {
-    db.prepare("INSERT INTO images(image_id,received_at,jpeg,source) VALUES(?,?,x'ffd8ffd9',?)")
-      .run(id, received, source);
-    db.prepare(`INSERT INTO plant_health_alerts(id,event_key,kind,image_id,title,message,details,triggered_at,next_attempt_at)
-      VALUES(?,?,'pest',?,'Sâu hại','Kiểm tra ảnh','{}',?,?)`).run(id, "pest:" + id, id, at, at);
-  }
   const pumpCount = () => db.prepare("SELECT count(*) n FROM pump_runs WHERE mode='spray'").get().n;
   const approveFirst = () => decide("approval", admin, "approve");
   assert.equal((await settings(admin, true)).status, 409);
   env.SPRAY_WATER_DEMO = "1";
   env.PUMP_DEVICE_TOKEN = "local-pump";
+  db.prepare("INSERT INTO telemetry(message_id,observed_at,received_at,measurements) VALUES(?,?,?,?)")
+    .run(crypto.randomUUID(), Date.now(), Date.now(), '{"rain_do":1}');
   const adapter = (await call("/api/spray/settings", { cookie: member })).json();
   assert.equal((await adapter).automatic, false);
   assert.equal((await settings(member, true)).status, 403);
@@ -187,6 +436,11 @@ test("Android account permissions, FCM test, alert delivery and detail", async t
   assert.equal((await (await call("/api/alerts/new-hardware/spray", { cookie: admin })).json()).decision, "automatic");
   assert.equal((await settings(admin, false)).status, 200);
   assert.equal(db.prepare("SELECT state FROM pump_runs WHERE requested_by='automatic'").get().state, "stopped");
+  await Promise.all([deliverMobileAlerts(env), deliverMobileAlerts(env)]);
+  const pumpEvents = requests.filter(message => message.data.type === "pump");
+  assert.equal(pumpEvents.length, 2);
+  assert.equal(new Set(pumpEvents.map(message => message.data.eventId)).size, 2);
+  assert.ok(pumpEvents.every(message => message.fid === adminDevice.fid));
 
   nextSend = Response.json({ error: { details: [{
     "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "UNREGISTERED",
