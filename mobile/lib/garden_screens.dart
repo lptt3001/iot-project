@@ -630,7 +630,6 @@ class _AlertDetailState extends State<AlertDetail> {
                 const Text('Máy chủ chưa mở phun nước thử.'),
               if (decision == null && skippedReason != null)
                 Text('Đã bỏ qua phun tự động · $skippedReason'),
-              const Text('Chưa đo gió'),
               if (canDecide)
                 Wrap(
                   spacing: 8,
@@ -912,9 +911,12 @@ class _PumpScreenState extends State<PumpScreen> {
           if (widget.spray && _data != null) ...[
             Card(
               child: ListTile(
-                title: const Text('Mưa và gió'),
+                title: const Text('Trạng thái mưa'),
                 subtitle: Text(
-                  '${guard['detail'] ?? (_data?['spray_demo_available'] == true ? 'Mẫu mưa mới nhất xác nhận khô.' : 'Máy chủ chưa mở phun nước thử.')}\nChưa đo gió',
+                  guard['detail']?.toString() ??
+                      (_data?['spray_demo_available'] == true
+                          ? 'Mẫu mưa mới nhất xác nhận khô.'
+                          : 'Máy chủ chưa mở phun nước thử.'),
                 ),
               ),
             ),
