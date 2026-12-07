@@ -40,6 +40,12 @@ static uint32_t lastPoll;
 static esp_timer_handle_t stopTimer;
 static esp_timer_handle_t rainTimer;
 static bool ready;
+#ifdef PTIT_PUMP_WOKWI
+static WiFiClient connection;
+#else
+static WiFiClientSecure connection;
+#endif
+static HTTPClient http;
 
 static void allOff() {
   gpio_set_level(static_cast<gpio_num_t>(IRRIGATION_PIN), 0);
@@ -86,21 +92,33 @@ static const char* stateName(RelayState state) {
   }
 }
 
+static void reportPoll(int status, const char* detail) {
+  static int lastStatus = 0;
+  static uint32_t lastReport;
+  if (status == lastStatus && millis() - lastReport < 5000) return;
+  lastStatus = status;
+  lastReport = millis();
+  Serial.printf("PUMP /pumps/poll: %s (%d)\n", detail, status);
+}
+
 static bool exchange(const RunReport& report, JsonDocument& reply) {
-  if (WiFi.status() != WL_CONNECTED) return false;
-#ifdef PTIT_PUMP_WOKWI
-  WiFiClient client;
-#else
-  if (time(nullptr) < 1700000000 || !*PUMP_ROOT_CA) return false;
-  WiFiClientSecure client;
-  client.setCACert(PUMP_ROOT_CA);
-  client.setHandshakeTimeout(2);
+  if (WiFi.status() != WL_CONNECTED) {
+    connection.stop();
+    reportPoll(-100, "waiting for Wi-Fi");
+    return false;
+  }
+#ifndef PTIT_PUMP_WOKWI
+  if (!*PUMP_ROOT_CA || time(nullptr) < 1700000000) {
+    reportPoll(-101, !*PUMP_ROOT_CA ? "missing HTTPS certificate" : "waiting for clock sync");
+    return false;
+  }
 #endif
-  HTTPClient http;
-  http.setConnectTimeout(1500);
-  http.setTimeout(1500);
-  const String url = String(PUMP_ORIGIN) + "/device/v1/station-001/pumps/poll";
-  if (!http.begin(client, url)) return false;
+  static const String url = String(PUMP_ORIGIN) + "/device/v1/station-001/pumps/poll";
+  if (!http.begin(connection, url)) {
+    connection.stop();
+    reportPoll(-102, "invalid Worker URL");
+    return false;
+  }
   http.addHeader("Authorization", String("Bearer ") + PUMP_TOKEN);
   http.addHeader("Content-Type", "application/json");
   JsonDocument request;
@@ -113,8 +131,12 @@ static bool exchange(const RunReport& report, JsonDocument& reply) {
   String body;
   serializeJson(request, body);
   const int code = http.POST(body);
-  const bool parsed = code == 200 && !deserializeJson(reply, http.getString());
+  const bool parsed = code == 200 && !deserializeJson(reply, http.getString())
+    && reply["action"].is<const char*>();
   http.end();
+  if (!parsed) connection.stop();
+  if (code == 200 && !parsed) reportPoll(-103, "invalid Worker reply");
+  else reportPoll(code, code > 0 ? "HTTP" : "transport error");
   return parsed;
 }
 
@@ -122,7 +144,10 @@ void setup() {
   Serial.begin(115200);
   if (!GPIO_IS_VALID_GPIO(PUMP_RAIN_PIN) || PUMP_RAIN_PIN == SPRAY_PIN ||
       PUMP_RAIN_PIN == IRRIGATION_PIN || !GPIO_IS_VALID_OUTPUT_GPIO(IRRIGATION_PIN) ||
-      !GPIO_IS_VALID_OUTPUT_GPIO(SPRAY_PIN)) return;
+      !GPIO_IS_VALID_OUTPUT_GPIO(SPRAY_PIN)) {
+    Serial.println("PUMP: invalid relay or rain pin configuration");
+    return;
+  }
   digitalWrite(IRRIGATION_PIN, LOW);
   digitalWrite(SPRAY_PIN, LOW);
   pinMode(IRRIGATION_PIN, OUTPUT);
@@ -139,9 +164,14 @@ void setup() {
       esp_timer_start_periodic(rainTimer, 10000) != ESP_OK) return;
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
+  http.setReuse(true);
+  http.setConnectTimeout(1500);
+  http.setTimeout(1500);
 #ifdef PTIT_PUMP_WOKWI
   WiFi.begin(PUMP_WIFI_SSID, PUMP_WIFI_PASSWORD, 6);
 #else
+  connection.setCACert(PUMP_ROOT_CA);
+  connection.setHandshakeTimeout(2);
   WiFi.begin(PUMP_WIFI_SSID, PUMP_WIFI_PASSWORD);
   configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
 #endif

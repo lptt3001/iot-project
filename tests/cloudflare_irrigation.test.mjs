@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { readIrrigation, reconcileIrrigation, saveIrrigation } from "../infra/cloudflare/src/irrigation.js";
+import { noteIrrigationTelemetry, readIrrigation, reconcileIrrigation, saveIrrigation } from "../infra/cloudflare/src/irrigation.js";
 import { observationConfig, setObservationCrop } from "../infra/cloudflare/src/observation-alerts.js";
 
 test("Crop irrigation uses fresh calibrated readings, prevents double runs and stops on invalid conditions", async t => {
@@ -63,6 +63,7 @@ test("Crop irrigation uses fresh calibrated readings, prevents double runs and s
   await reconcileIrrigation(db,n);
   assert.equal(sql.prepare("SELECT count(*) n FROM pump_runs").get().n,0);
   sample("dry",n,{soil_raw:3300});
+  await noteIrrigationTelemetry(db,n);
   await reconcileIrrigation(db,n);
   await reconcileIrrigation(db,n);
   const run=sql.prepare("SELECT * FROM pump_runs").get();

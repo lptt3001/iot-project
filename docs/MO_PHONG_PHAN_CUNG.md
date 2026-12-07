@@ -13,8 +13,8 @@ python scripts/hardware_demo.py --verify
 Mở <http://localhost:8791/login>. Tài khoản demo là `garden`, mật khẩu `ptit-demo-2026`. Dừng bằng Ctrl+C nếu chạy từ terminal. Dùng `--scenario wet` để trình diễn khóa phun theo mưa. Kịch bản mặc định `humid` dùng ngưỡng một phút trong D1 cục bộ để lên cảnh báo ngay khi trình bày.
 
 1. Xem số đo cập nhật ở **Tổng quan** và cảnh báo ẩm trong **Cảnh báo**.
-2. Vào **Tưới tiêu**, nhập 5 giây và bắt đầu. Lịch sử chuyển sang **Hoàn thành** khi bộ bơm ảo tự tắt.
-3. Vào **Phun phòng trừ sâu**, chọn phun nước thử 15 giây và xác nhận. Bấm **Dừng** khi đang chạy để thấy trạng thái **Đã dừng**.
+2. Vào **Tưới tiêu**, bấm **Bật bơm**. Bộ bơm ảo tự tắt sau 5 giây và lịch sử ghi kết quả.
+3. Vào **Phòng trừ sâu hại**, mở phần **Thời lượng**, chọn 15 giây và bấm **Bật bơm**. Xác nhận dùng nước sạch. Bấm **Tắt bơm** khi đang chạy để thấy trạng thái chuyển từ yêu cầu dừng sang thiết bị xác nhận.
 4. Vào **Camera** và gửi lệnh chụp từ trạm. Camera ảo nhận lệnh và gửi JPEG mẫu lên thư viện.
 5. Cờ `--verify` chạy bơm Python với các mẫu khô rồi ướt để kiểm tra relay ảo dừng, từ chối lệnh phun mới, số đo thời gian bật và khoản nước theo mã lượt.
 
@@ -26,6 +26,12 @@ Mở <http://localhost:8791/login>. Tài khoản demo là `garden`, mật khẩu
 | ESP32 DevKit | Firmware `firmware/ptit_pump_controller` hỏi lệnh khoảng mỗi giây, nhận tối đa một lượt hoạt động và xác nhận chạy, hoàn thành hoặc dừng. Hồ sơ thiết bị thật dùng HTTPS và CA tin cậy. |
 | Một đầu ra | GPIO25 → điện trở 220 Ω → LED đại diện relay tưới và phun. Cathode về GND. Công tắc GPIO14 chọn 3,3 V (khô) hoặc GND (ướt). |
 | Chuyển sang thiết bị thật | Dùng `pump_config.h` riêng theo mẫu, kiểm tra trước trên LED, sau đó nối ngõ điều khiển công suất theo mạch và nguồn của bơm. |
+
+## Kết nối bo bơm trên Windows
+
+1. Dùng một relay cho cả hai chế độ. Cấu hình DevKit của dự án dùng GPIO4 làm tín hiệu điều khiển relay và GPIO14 đọc tín hiệu mưa. Đối chiếu `pump_config.h` trên bo của bạn. Kiểm tra đầu ra bằng LED trước khi thử bơm với nước sạch.
+2. Chỉ cắm USB của bo bơm, dùng cáp truyền dữ liệu rồi chạy `pwsh -File scripts/flash_pump_firmware.ps1` từ thư mục gốc. Lệnh tự chọn cổng khi chỉ thấy một cổng USB. Dùng `-Port COMx` nếu có nhiều bo đang cắm. Firmware dùng Wi-Fi, địa chỉ Worker và token đã lưu trong `pump_config.h`.
+3. Mở **Tưới tiêu** trên web. Khi thấy **Bộ bơm đã kết nối**, bấm **Bật bơm** hoặc **Tắt bơm**. Serial Monitor ở 115200 baud ghi riêng dòng `PUMP /pumps/poll: HTTP (200)` để nhận biết tín hiệu của bộ bơm.
 
 ## Chạy đúng firmware trên Wokwi
 

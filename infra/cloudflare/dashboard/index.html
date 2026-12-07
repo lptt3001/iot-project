@@ -40,6 +40,14 @@
 <div id="error-banner" class="error-banner" hidden role="alert"></div>
 <section id="page-irrigation" class="page garden-pump" hidden>
  <div class="page-heading"><div><h1>Tưới tiêu</h1><p class="subtitle">Theo dõi số đo đất và điều khiển bơm tưới theo thời lượng.</p></div></div>
+ <article class="card pump-panel" data-pump="irrigation">
+  <div class="card-heading"><div><h2>Bơm tưới</h2><p data-soil>Đang đọc cảm biến đất…</p></div><span data-controller>Đang kiểm tra</span></div>
+  <p class="pump-state" role="status"></p>
+  <form data-dashboard-admin hidden>
+   <div class="actions"><button class="button" type="submit">Bật bơm</button><button class="button secondary" type="button" data-stop>Tắt bơm</button></div>
+   <details><summary>Thời lượng (mặc định 5 giây)</summary><label>Số giây tưới<input name="seconds" type="number" min="1" max="30" value="5" required></label></details>
+  </form>
+ </article>
  <article class="card irrigation-card">
   <h2>Điều kiện trong vườn</h2>
   <div class="irrigation-metrics">
@@ -71,11 +79,6 @@
   </form>
   <p class="form-note">Các ngưỡng khởi tạo dùng để chạy thử. Chỉnh theo đất, giống và giai đoạn cây tại vườn. Bơm chỉ tự chạy khi đủ ba số đo mới và nghỉ ít nhất 5 phút giữa hai lượt.</p>
  </article>
- <article class="card pump-panel" data-pump="irrigation">
-  <div class="card-heading"><div><h2>Bơm tưới</h2><p data-soil>Đang đọc cảm biến đất…</p></div><span data-controller>Đang kiểm tra</span></div>
-  <p class="pump-state" role="status"></p>
-  <form data-dashboard-admin hidden><label>Thời lượng tưới (giây)<input name="seconds" type="number" min="1" max="30" value="5" required></label><div class="actions"><button class="button" type="submit">Bắt đầu tưới</button><button class="button secondary" type="button" data-stop>Dừng tưới</button></div></form>
- </article>
  <article class="card pump-history"><h2>Lịch sử tưới</h2><ul data-history="irrigation"></ul></article>
 </section>
 <section id="page-spray" class="page garden-pump" hidden>
@@ -84,7 +87,10 @@
   <div class="card-heading"><div><h2>Bơm phun</h2><p>Kiểm tra khu vực trước khi vận hành mẫu.</p></div><span data-controller>Đang kiểm tra</span></div>
   <p data-spray-guard role="status"></p>
   <p class="pump-state" role="status"></p>
-  <form data-dashboard-admin hidden><label>Thời lượng phun (giây)<input name="seconds" type="number" min="1" max="30" value="5" required></label><label class="check-row"><input name="confirmed" type="checkbox" required> Tôi đã kiểm tra khu vực và dùng nước sạch để demo.</label><div class="actions"><button class="button" type="submit">Bắt đầu phun thử</button><button class="button secondary" type="button" data-stop>Dừng phun</button></div></form>
+  <form data-dashboard-admin hidden>
+   <div class="actions"><button class="button" type="submit">Bật bơm</button><button class="button secondary" type="button" data-stop>Tắt bơm</button></div>
+   <details><summary>Thời lượng (mặc định 5 giây)</summary><label>Số giây phun<input name="seconds" type="number" min="1" max="30" value="5" required></label></details>
+  </form>
  </article>
  <article class="card pump-panel">
   <h2>Bình nước</h2>

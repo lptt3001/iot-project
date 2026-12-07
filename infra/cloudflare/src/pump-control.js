@@ -38,8 +38,10 @@ export async function readPumps(env) {
       WHERE r.mode=? ORDER BY r.requested_at DESC,r.rowid DESC LIMIT 20`).bind(mode)),
     db.prepare(`${RAIN_GUARD} SELECT * FROM guard`).bind(now),
   ]);
+  const lastSeen = controller.results[0]?.seen_at ?? null;
   return {
-    online: now - (controller.results[0]?.seen_at ?? 0) < PUMP_LEASE_MS,
+    online: lastSeen !== null && now - lastSeen < PUMP_LEASE_MS,
+    seen_at: lastSeen,
     irrigation: irrigation.results,
     spray: spray.results,
     spray_guard: publicGuard(guard.results[0]),

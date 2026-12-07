@@ -126,13 +126,18 @@ export async function noteIrrigationTelemetry(db, now=Date.now()) {
         .bind(data.crop_id,data.revision,stage,data.crop_id,data.revision,data.profile_revision),
     ]);
   }
-  return { data,stage };
 }
 
 export async function reconcileIrrigation(db, now=Date.now()) {
-  const evaluation=await noteIrrigationTelemetry(db,now);
-  if (!evaluation) return;
-  const {data,stage}=evaluation;
+  const needed = await db.prepare(`SELECT
+    EXISTS(SELECT 1 FROM observation_profile p JOIN irrigation_settings s ON s.crop_id=p.crop_id
+      WHERE p.id=1 AND s.enabled=1)
+    OR EXISTS(SELECT 1 FROM pump_runs r JOIN irrigation_run_context c ON c.run_id=r.id
+      WHERE r.state IN ('queued','claimed','running') AND r.expires_at>?) AS needed`).bind(now).first();
+  if (!needed?.needed) return;
+  const data = await snapshot(db, now);
+  if (!data) return;
+  const stage = status(data);
   const current= [data.crop_id,data.profile_revision,data.revision,data.soil_revision];
   const matches = "crop_id=? AND profile_revision=? AND settings_revision=? AND soil_revision=?";
   const active = db.prepare(`UPDATE pump_runs SET state=CASE WHEN state='queued' THEN 'stopped' ELSE 'stopping' END,

@@ -117,6 +117,9 @@ async function pumpFixture(t) {
     request_id: crypto.randomUUID(), mode: "spray", standard_ms: 5000, samples_ml: [48, 50, 52], linear: true, ...data,
   });
   await poll({ state: "idle" });
+  const controller = await pumps();
+  assert.equal(controller.online, true);
+  assert.equal(controller.seen_at, clock);
   return { db, env, api, pest, poll, sample, start, decide, pumps, refill, calibrate,
     advance: ms => { clock += ms; return clock; } };
 }

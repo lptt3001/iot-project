@@ -152,9 +152,10 @@
       const rows = latest?.[mode] ?? [];
       const active = rows.find(row => activeStates.has(row.state));
       const any = latest && [...latest.irrigation, ...latest.spray].some(row => activeStates.has(row.state));
-      panel.querySelector("[data-controller]").textContent = latest
-        ? latest.online ? "Bộ điều khiển trực tuyến" : "Bộ điều khiển ngoại tuyến"
-        : "Chưa đọc được bộ điều khiển";
+      panel.querySelector("[data-controller]").textContent = latest?.online
+        ? "Bộ bơm đã kết nối" : latest?.seen_at != null
+          ? `Ngoại tuyến · Lần cuối ${date(latest.seen_at)}`
+          : latest ? "Đang chờ bộ bơm kết nối" : "Chưa đọc được bộ điều khiển";
       panel.querySelector(".pump-state").textContent = active ? runLabel(active) : latest
         ? rows.length ? "Lần gần nhất · " + runLabel(rows[0]) : "Chưa có lệnh"
         : "Hãy kiểm tra kết nối hoặc cấu hình D1.";
@@ -244,17 +245,18 @@
   async function control(panel, actionName) {
     if (busy) return;
     const form = panel.querySelector("form");
+    const sprayStart = actionName === "start" && panel.dataset.pump === "spray";
+    const seconds = form.elements.seconds.valueAsNumber;
+    if (sprayStart && !window.confirm(`Đã kiểm tra khu vực và dùng nước sạch? Bật bơm phun tối đa ${seconds} giây.`)) return;
     busy = true;
     renderPumps();
     try {
       const body = actionName === "start"
-        ? { action: actionName, seconds: form.elements.seconds.valueAsNumber,
-          confirmed: Boolean(form.elements.confirmed?.checked) }
+        ? { action: actionName, seconds, confirmed: sprayStart }
         : { action: "stop" };
       latest = await api("/api/pumps/" + panel.dataset.pump, {
         method: "POST", body, signal: AbortSignal.timeout(7000),
       });
-      if (form.elements.confirmed) form.elements.confirmed.checked = false;
     } catch (error) {
       toast(error.message, true);
       latest = null;

@@ -335,8 +335,10 @@ async function handle(request, env, ctx) {
   if (pathname === `${DEVICE_PATH}/pumps/poll` && request.method === "POST") {
     if (!env.PUMP_DEVICE_TOKEN) throw new RequestError(503, "Bộ điều khiển bơm chưa được cấu hình.");
     await authenticateDevice(request, env.PUMP_DEVICE_TOKEN);
-    if (env.IRRIGATION_RULES_ENABLED === "1") await reconcileIrrigation(env.DB);
     const body = await readSmallJson(request);
+    if (env.IRRIGATION_RULES_ENABLED === "1" && ["idle", "running"].includes(body?.state)) {
+      await reconcileIrrigation(env.DB);
+    }
     const result = await pollPumps(env, body, rejectRequest);
     if (["completed", "stopped"].includes(body.state)) notifyPumpEvents(env, ctx);
     return json(result);
