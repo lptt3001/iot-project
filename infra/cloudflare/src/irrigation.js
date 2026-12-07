@@ -10,6 +10,7 @@ const FIELDS = {
   temperature_c: [0,50],
 };
 const between = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
+const fruitPests = Object.values(Knowledge.pests).filter(pest => pest.fruit).map(pest => pest.name);
 
 async function snapshot(db, now) {
   const [profile, ...samples] = await db.batch([
@@ -38,7 +39,7 @@ async function snapshot(db, now) {
 }
 
 function status(data) {
-  if (!data.settings) return "choose_crop";
+  if (!Knowledge.isFruitCrop(data.crop_id) || !data.settings) return "choose_crop";
   if (!data.enabled) return "manual";
   if (!calibrationValid(data.calibration)) return "calibration";
   const { soil_raw,air_humidity_pct,temperature_c } = data.metrics;
@@ -56,8 +57,8 @@ function status(data) {
 export async function readIrrigation(db) {
   const data = await snapshot(db, Date.now());
   return {
-    crops: Knowledge.gardenCrops.map(({id,name,pest_codes}) => ({
-      id,name,pests:pest_codes.map(code=>Knowledge.pestAlertSpecies[code]),
+    crops: Knowledge.fruitCrops.map(({id,name}) => ({
+      id,name,pests:fruitPests,
     })),
     crop_id: data.crop_id, profile_revision: data.profile_revision,
     revision: data.revision, soil_revision: data.soil_revision,
@@ -76,7 +77,7 @@ export async function saveIrrigation(db, body, fail) {
     && s.temperature_min<=s.temperature_max && Number.isInteger(s.seconds)&&between(s.seconds,1,30);
   if (!valid || typeof body.enabled !== "boolean" || !c ||
       !(calibrationValid(c) || (!body.enabled && c.dry_raw===null && c.wet_raw===null)) ||
-      !Knowledge.gardenCrops.some(crop=>crop.id===body.crop_id) ||
+      !Knowledge.isFruitCrop(body.crop_id) ||
       ![body.profile_revision,body.revision,body.soil_revision].every(Number.isSafeInteger)) {
     throw fail(422,"Kiểm tra hai mốc ADC, hai ngưỡng đất chênh ít nhất 5% và các khoảng nhiệt độ, độ ẩm.");
   }

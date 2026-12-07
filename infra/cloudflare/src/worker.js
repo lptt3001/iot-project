@@ -349,9 +349,6 @@ async function handle(request, env, ctx) {
     if (account.role !== "admin") throw new RequestError(403, "Chỉ quản trị viên được cài đặt tưới.");
     const body = await readSmallJson(request);
     if (pathname.endsWith("/crop")) {
-      if (!(await readIrrigation(env.DB)).crops.some(crop=>crop.id===body?.crop_id)) {
-        throw new RequestError(422,"Chọn cây trong danh sách hồ sơ vườn.");
-      }
       await setObservationCrop(env.DB,body);
       return json(await readIrrigation(env.DB));
     }

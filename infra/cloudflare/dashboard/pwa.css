@@ -34,3 +34,8 @@
 .irrigation-metrics>div{background:#f4f8f4;border-radius:8px;padding:9px}
 .irrigation-metrics span,.irrigation-metrics small{display:block;font-size:11px;color:#385849}
 .irrigation-metrics strong{display:block;margin:5px 0;font-size:19px;color:#244c3d}
+.android-camera .sidebar,.android-camera .topbar,.android-camera footer{display:none}
+[data-mode=cloud].android-camera .main-wrap{margin-left:0;padding-bottom:0}
+.android-camera main{padding:14px 12px 20px}
+[data-mode=cloud].android-camera #toast{left:50%;bottom:18px}
+.android-camera #page-images .actions .button{min-height:44px}

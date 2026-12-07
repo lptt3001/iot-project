@@ -79,6 +79,12 @@ self.addEventListener('message',async({data})=>{
     image=await imageFor(data);
     modelPromise??=models().catch(error=>{modelPromise=null;throw error;});
     const {config,sessions}=await modelPromise;
+    let thresholds;
+    try{
+      thresholds=Core.resolveThresholds(config,data.trialThresholds);
+    }catch{
+      throw new InferenceError('Nhập các ngưỡng trong khoảng 5–95%.');
+    }
     const canvas=new OffscreenCanvas(640,640),context=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
     if(!context)throw new InferenceError('Trình duyệt chưa hỗ trợ xử lý ảnh. Hãy thử Chrome hoặc Edge.');
     context.imageSmoothingQuality='low';
@@ -90,14 +96,14 @@ self.addEventListener('message',async({data})=>{
         const tensor=new self.ort.Tensor('float32',transform.input,[1,3,640,640]);let output;
         try{
           const session=sessions[index],outputs=await session.run({[session.inputNames[0]]:tensor});output=outputs[session.outputNames[0]];
-          sets[index].push(...Core.decode(output,tile,transform,index===0?1:6,index===0?config.insect_threshold:config.species_threshold,image.bitmap));
+          sets[index].push(...Core.decode(output,tile,transform,index===0?1:6,index===0?thresholds.insect_threshold:thresholds.species_threshold,image.bitmap));
         }finally{output?.dispose();tensor.dispose();}
         completed++;
       }
     }
-    const result=Core.fuse(sets[0],sets[1],image.bitmap.width,image.bitmap.height,{speciesThreshold:config.species_threshold,margin:config.species_margin});
+    const result=Core.fuse(sets[0],sets[1],image.bitmap.width,image.bitmap.height,{speciesThreshold:thresholds.species_threshold,margin:config.species_margin});
     self.postMessage({id,type:'result',...image.original,...result,model_version:config.model_version,
-      detection_profile:config.detection_profile??'balanced',insect_threshold:config.insect_threshold,
+      detection_profile:config.detection_profile??'balanced',...thresholds,
       resized:image.original.width!==image.bitmap.width||image.original.height!==image.bitmap.height});
   }catch(error){
     self.postMessage({id,type:'error',message:error instanceof InferenceError?error.message:'Chưa phân tích được ảnh. Bạn thử lại hoặc chọn ảnh nhỏ hơn.'});

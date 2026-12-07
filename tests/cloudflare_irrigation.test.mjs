@@ -3,12 +3,13 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { readIrrigation, reconcileIrrigation, saveIrrigation } from "../infra/cloudflare/src/irrigation.js";
+import { observationConfig, setObservationCrop } from "../infra/cloudflare/src/observation-alerts.js";
 
 test("Crop irrigation uses fresh calibrated readings, prevents double runs and stops on invalid conditions", async t => {
   const sql = new DatabaseSync(":memory:");
   t.after(()=>sql.close());
   sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE telegram_deliveries(failed_at, lease_token, sent_at, kind, event_key);");
-  for (const name of ["schema","alerts","plant-health","pwa","observation-alerts","garden-irrigation","garden-irrigation"]) {
+  for (const name of ["schema","alerts","plant-health","pwa","spray-policy","observation-alerts","garden-irrigation","garden-irrigation","pump-water-safety"]) {
     sql.exec(readFileSync(new URL(`../infra/cloudflare/${name}.sql`,import.meta.url),"utf-8"));
   }
   const db = {
@@ -32,13 +33,25 @@ test("Crop irrigation uses fresh calibrated readings, prevents double runs and s
   };
   const now=Date.now();
   sql.prepare("UPDATE observation_profile SET crop_id='rice',activated_at=? WHERE id=1").run(now-1000);
-  assert.deepEqual((await readIrrigation(db)).crops.map(c=>c.name),["Lúa","Cải bắp","Ngô","Dưa leo"]);
+  const fruitMigration = readFileSync(new URL("../infra/cloudflare/fruit-irrigation.sql", import.meta.url), "utf8");
+  sql.exec(fruitMigration);
+  sql.exec(fruitMigration);
+  const fruitNames = ["Ổi","Lựu","Sầu riêng","Lê"];
+  assert.deepEqual((await readIrrigation(db)).crops.map(c=>c.name), fruitNames);
+  assert.deepEqual((await observationConfig(db)).crops.map(c=>c.name), fruitNames);
+  assert.equal(sql.prepare("SELECT count(*) n FROM irrigation_settings WHERE crop_id='rice'").get().n, 1);
+  assert.equal(sql.prepare("SELECT count(*) n FROM observation_rules WHERE crop_id='rice'").get().n, 3);
   const saved=await readIrrigation(db);
+  assert.equal(saved.crop_id, "guava");
+  assert.equal(saved.profile_revision, 2);
+  assert.equal(saved.enabled, false);
+  await assert.rejects(setObservationCrop(db, { crop_id: "cabbage", revision: saved.profile_revision }), { status: 422 });
   const payload={
     crop_id:saved.crop_id,profile_revision:saved.profile_revision,soil_revision:saved.soil_revision,
     revision:saved.revision,enabled:true,settings:saved.settings,calibration:{dry_raw:3500,wet_raw:1500},
   };
   const fail=(status,message)=>Object.assign(new Error(message),{status});
+  await assert.rejects(saveIrrigation(db,{...payload,crop_id:"cucumber"},fail),{status:422});
   await assert.rejects(saveIrrigation(db,{...payload,calibration:{dry_raw:3500,wet_raw:3490}},fail),{status:422});
   const configured=await saveIrrigation(db,payload,fail);
   assert.equal(configured.enabled,true);

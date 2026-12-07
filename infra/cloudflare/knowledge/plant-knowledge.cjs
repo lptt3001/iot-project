@@ -67,7 +67,10 @@
     return pestAdvice(detections).map(p=>`${p.name} (${p.count}) · Ký chủ: ${p.hosts}\nNguy cơ gây hại: ${p.damage}\n${p.related?'Bệnh liên quan cần kiểm tra: '+p.related:'Bệnh cây ăn quả liên quan: chưa có căn cứ suy ra từ loài này.'}\nNên làm: ${p.check}`).join('\n\n');
   }
   const pestAlertSpecies={...Object.fromEntries(Object.entries(pests).map(([code,p])=>[code,p.name])),unknown:'Côn trùng chưa xác định'};
-  const gardenCrops = [
+  const fruitCrops = Object.values(crops);
+  const fruitCropIds = new Set(fruitCrops.map(crop => crop.id));
+  const isFruitCrop = id => fruitCropIds.has(id);
+  const archivedCrops = [
     ['rice','Lúa',['Cnaphalocrocis_medinalis','Scotinophara_coarctata']],
     ['cabbage','Cải bắp',['Plutella_xylostella']],
     ['maize','Ngô',['Ostrinia_furnacalis']],
@@ -81,12 +84,13 @@
     disease_sources: rules[0].sources,
     pest_sources: pest_codes.map(code=>({ title:pests[code].name, url:pests[code].url })),
   }));
-  Object.assign(crops,Object.fromEntries(gardenCrops.map(crop=>[crop.id,crop])));
+  Object.assign(crops,Object.fromEntries(archivedCrops.map(crop=>[crop.id,crop])));
   function pestAlertThresholds(parameters={}){
     if(parameters.species_thresholds)return {...parameters.species_thresholds};
     return Object.fromEntries(Object.keys(pestAlertSpecies).map(code=>[code,code==='unknown'?null:
       code==='Conogethes_punctiferalis'?(parameters.min_identified??1):1]));
   }
-  const api={profile:'Bốn hồ sơ cây: lúa, cải bắp, ngô, dưa leo',crops,gardenCrops,rules,pests,pestAdvice,pestAdviceText,pestAlertSpecies,pestAlertThresholds};
+  const api={profile:'Bốn hồ sơ cây ăn quả: ổi, lựu, sầu riêng, lê',
+    crops,fruitCrops,isFruitCrop,rules,pests,pestAdvice,pestAdviceText,pestAlertSpecies,pestAlertThresholds};
   if(typeof module==='object'&&module.exports)module.exports=api;else scope.FruitHealth=api;
 })(typeof globalThis==='object'?globalThis:this);

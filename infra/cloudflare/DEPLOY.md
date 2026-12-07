@@ -2,7 +2,7 @@ Cloudflare uses its own dashboard overrides and AI assets. Docker keeps `app/sta
 
 ## Hồ sơ cây và tưới tự động
 
-Áp dụng `garden-irrigation.sql` sau `observation-alerts.sql` và `pwa.sql`. SQL giữ lại lịch sử và thiết lập của các hồ sơ cũ. Bật `IRRIGATION_RULES_ENABLED=1` khi triển khai Worker có module `irrigation.js`. Sau khi triển khai, dùng **Tưới tiêu** để chọn Lúa, Cải bắp, Ngô hoặc Dưa leo. Web lưu hồ sơ và ngưỡng trong D1.
+Áp dụng `garden-irrigation.sql` sau `observation-alerts.sql` và `pwa.sql`. Sau khi áp dụng `pump-water-safety.sql`, chạy `fruit-irrigation.sql` để cho phép chọn Ổi, Lựu, Sầu riêng và Lê trong **Tưới tiêu** và phần thiết lập cảnh báo. Hồ sơ cũ giữ lịch sử; nếu trạm đang theo dõi cây ngoài danh sách, migration chuyển trạm về Ổi. Bật `IRRIGATION_RULES_ENABLED=1` khi triển khai Worker có module `irrigation.js`. Web và Android dùng chung hồ sơ và ngưỡng trong D1.
 
 Quản trị viên nhập hai mốc ADC đo tại chỗ, đặt ngưỡng bật và dừng theo độ ẩm đất tương đối, cùng dải nhiệt độ và RH cho phép. Giá trị khởi tạo là thông số chạy thử. Tưới tự động mặc định tắt. Khi bật, bộ điều khiển cần xác thực bằng `PUMP_DEVICE_TOKEN` và đọc lệnh từ API thiết bị. Luồng tự động yêu cầu ba số đo mới, giới hạn mỗi lượt 1 đến 30 giây và nghỉ ít nhất 5 phút giữa hai lượt. Kiểm tra trước bằng bơm nước có thời lượng ngắn, sau đó thử ngắt cảm biến, đổi ngưỡng khi đang chạy và xác nhận bộ điều khiển báo dừng.
 

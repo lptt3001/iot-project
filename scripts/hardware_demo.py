@@ -123,7 +123,7 @@ UPDATE observation_rules SET parameters=json_set(parameters,'$.hold_minutes',1)
             subprocess.run(command + ['d1', 'execute', 'DB', '--local', '--file', str(schema)] + arguments,
                            cwd=CLOUD, env=environment, check=True, stdout=subprocess.DEVNULL)
             (STATE / 'schema-ready').touch()
-        for migration in ('pump-water-safety', 'garden-irrigation'):
+        for migration in ('pump-water-safety', 'garden-irrigation', 'fruit-irrigation'):
             marker = STATE / f'{migration}-ready'
             if not marker.exists():
                 subprocess.run(command + ['d1', 'execute', 'DB', '--local', '--file',

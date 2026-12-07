@@ -2,6 +2,19 @@
   'use strict';
   const classes = ['Cnaphalocrocis_medinalis','Plutella_xylostella','Ostrinia_furnacalis',
     'Scotinophara_coarctata','Conogethes_punctiferalis','Diaphania_indica'];
+  function resolveThresholds(config, trial = {}) {
+    if (!trial || typeof trial !== 'object' || Array.isArray(trial)) throw new RangeError('Invalid AI thresholds');
+    const threshold = key => {
+      const value = trial[key];
+      if (value === undefined) return config[key];
+      if (!Number.isFinite(value) || value < .05 || value > .95) throw new RangeError('Invalid AI threshold');
+      return value;
+    };
+    return {
+      insect_threshold: threshold('insect_threshold'),
+      species_threshold: threshold('species_threshold'),
+    };
+  }
   function area(box) { return Math.max(0,box.x2-box.x1)*Math.max(0,box.y2-box.y1); }
   function intersection(a,b) { return Math.max(0,Math.min(a.x2,b.x2)-Math.max(a.x1,b.x1))*Math.max(0,Math.min(a.y2,b.y2)-Math.max(a.y1,b.y1)); }
   function iou(a,b) { const n=intersection(a,b); return n/Math.max(1e-9,area(a)+area(b)-n); }
@@ -88,6 +101,6 @@
       total_count:detections.length,identified_count:detections.filter(d=>d.identification_status==='identified').length,
       unknown_count:detections.filter(d=>d.identification_status==='unknown').length};
   }
-  const api={classes,area,iou,sameObject,nms,makeTiles,decode,fuse};
+  const api={classes,area,iou,sameObject,nms,makeTiles,decode,fuse,resolveThresholds};
   if(typeof module==='object'&&module.exports)module.exports=api;else scope.TrapCore=api;
 })(typeof self==='object'?self:globalThis);

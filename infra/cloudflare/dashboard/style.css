@@ -210,6 +210,13 @@
 .ai-result .tag[data-class="black_aphid"] { color: #86125b; background: #fbe8f4; }
 .ai-result small { flex-basis: 100%; }
 .ai-result > strong { flex-basis: 100%; font-size: 18px; }
+.ai-thresholds { margin: 12px 0; padding: 12px; background: #f3f7f2; border: 1px solid #dce7db; border-radius: 8px; }
+.ai-thresholds summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #244c3d; }
+.ai-thresholds .form-grid { margin: 10px 0 4px; }
+.ai-thresholds label { display: flex; flex-direction: column; gap: 6px; color: #385849; font-size: 12px; }
+.ai-thresholds input { font-size: 16px; width: 100%; min-width: 0; }
+.ai-thresholds p { font-size: 12px; color: #456455; margin: 6px 0; line-height: 1.5; }
+.ai-thresholds .button { margin-top: 4px; }
 .ai-upload { padding: 22px; margin: 18px 0; scroll-margin-top: 16px; }
 .ai-upload > p { color: #667466; line-height: 1.6; }
 .ai-counts { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; margin: 5px 0 12px; }

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import 'garden_api.dart';
+import 'irrigation_panel.dart';
 
 String errorText(Object error) => error is GardenException
     ? error.message
@@ -29,6 +30,7 @@ const _runReasons = {
   'POLL_FAILED': 'Trạm mất kết nối',
   'TIMER_ERROR': 'Lỗi hẹn giờ trên trạm',
   'OPERATOR_STOP': 'Người vận hành yêu cầu dừng',
+  'CROP_CHANGED': 'Đã chuyển hồ sơ cây của trạm',
   'AUTOMATIC_DISABLED': 'Đã tắt phun tự động',
   'DEMO_DISABLED': 'Phun nước thử chưa được mở',
 };
@@ -901,6 +903,8 @@ class _PumpScreenState extends State<PumpScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
+          if (!widget.spray)
+            IrrigationPanel(api: widget.api, isAdmin: widget.isAdmin),
           if (widget.spray && widget.isAdmin) SprayAutomation(api: widget.api),
           if (_error case final error?)
             ErrorPanel(message: error, retry: _reload),

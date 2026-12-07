@@ -52,7 +52,7 @@
  <article class="card irrigation-card">
   <h2>Cài đặt ngưỡng tưới tự động</h2>
   <p id="irrigation-mode"></p>
-  <label data-dashboard-admin hidden>Cây đang theo dõi <select id="irrigation-crop"></select></label>
+  <label data-dashboard-admin hidden>Cây ăn quả đang theo dõi <select id="irrigation-crop"></select></label>
   <form id="irrigation-form" data-dashboard-admin hidden>
    <div class="form-grid">
     <label>Mốc đất khô (ADC)<input name="dry_raw" type="number" min="20" max="4075"></label>
@@ -135,7 +135,7 @@
 <section id="page-devices" class="page" hidden><div class="page-heading"><div><p class="eyebrow">KẾT NỐI KHU VƯỜN</p><h1>Trạm & cảm biến</h1><p class="subtitle">Trạng thái thực từ luồng MQTT; dữ liệu đo được tạo bởi bộ mô phỏng.</p></div><button class="button secondary export"><svg><use href="#download"/></svg>Xuất CSV</button></div><div id="device-cards" class="two-columns"></div><article class="card history-card"><div class="card-heading"><div><h2>Lịch sử cảm biến</h2><p>60 nhóm dữ liệu gần nhất trong khoảng đã chọn</p></div><select id="history-device" aria-label="Lọc trạm" data-local-only><option value="">Tất cả trạm</option><option>station-001</option><option>station-002</option></select></div><div class="table-wrap"><table><thead><tr><th>Thời gian (UTC+7)</th><th>Trạm</th><th>Nhiệt độ</th><th>Độ ẩm KK</th><th id="history-soil-heading">Độ ẩm đất</th><th id="history-sample-heading">Số mẫu</th></tr></thead><tbody id="history-body"></tbody></table></div></article></section>
 <section id="page-images" class="page" hidden>
  <div class="page-heading"><div><p class="eyebrow">QUAN SÁT & NHẬN DIỆN</p><h1>Camera trong vườn</h1><p class="subtitle">Xem ảnh, khung nhận diện và lịch sử xử lý.</p></div>
-  <div class="actions"><button class="button secondary" id="choose-image" type="button">Tải ảnh lên</button><input id="image-upload" type="file" accept="image/png,image/jpeg,image/webp" hidden><button class="button" id="capture-button" type="button" data-dashboard-admin hidden><svg aria-hidden="true"><use href="#camera"/></svg>Chụp mô phỏng</button></div>
+  <div class="actions"><button class="button" id="phone-camera" type="button" hidden>Chụp bằng điện thoại</button><input id="phone-photo" type="file" accept="image/*" capture="environment" hidden><button class="button secondary" id="choose-image" type="button">Tải ảnh lên</button><input id="image-upload" type="file" accept="image/png,image/jpeg,image/webp" hidden><button class="button" id="capture-button" type="button" data-dashboard-admin hidden><svg aria-hidden="true"><use href="#camera"/></svg>Chụp mô phỏng</button></div>
  </div>
  <div id="capture-feedback" class="info-box" hidden><p id="capture-status" role="status"></p><button id="capture-result" class="button secondary" type="button" hidden>Xem ảnh vừa chụp</button></div>
  <div id="camera-note" class="info-box">Bộ nhận diện demo tìm các hình màu trong ảnh bẫy tổng hợp. Đây chưa phải model nhận diện sâu bệnh thực tế. Ảnh tải lên được lưu riêng và không được gán dự đoán giả.</div>

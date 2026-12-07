@@ -12,6 +12,7 @@
     RAIN_UNKNOWN: "Chưa có số đo mưa hợp lệ", LOCAL_RAIN: "Trạm phát hiện cảm biến mưa ướt",
     POLL_FAILED: "Trạm mất kết nối", TIMER_ERROR: "Lỗi hẹn giờ trên trạm",
     OPERATOR_STOP: "Người vận hành yêu cầu dừng", AUTOMATIC_DISABLED: "Đã tắt phun tự động",
+    CROP_CHANGED: "Đã chuyển hồ sơ cây của trạm",
     DEMO_DISABLED: "Phun nước thử chưa được mở",
   };
   const panels = [...document.querySelectorAll("[data-pump]")];

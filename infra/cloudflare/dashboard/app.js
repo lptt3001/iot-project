@@ -4,6 +4,8 @@ const $$ = s => [...document.querySelectorAll(s)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon = name => `<svg aria-hidden="true"><use href="#${name}"/></svg>`;
 const cloudMode = document.documentElement.dataset.mode === 'cloud';
+const androidCamera = cloudMode && new URLSearchParams(location.search).get('view') === 'android-camera';
+if(androidCamera)document.documentElement.classList.add('android-camera');
 const soilMetric = cloudMode ? 'soil_raw' : 'soil_moisture_pct';
 const soilLabel = cloudMode ? 'Đất (ADC)' : 'Độ ẩm đất';
 const soilUnit = cloudMode ? 'ADC' : '%';
@@ -83,8 +85,14 @@ function configureCloudUi(){
  $('#history-soil-heading').textContent=soilLabel;
  $('#history-sample-heading').textContent='Mẫu / khoảng';
  $('#page-images .subtitle').textContent='Xem ảnh thật từ trạm theo thời gian nhận.';
+ if(androidCamera){
+  $('#phone-camera').hidden=false;
+  $('#choose-image').textContent='Chọn ảnh trên máy';
+ }
  $('#camera-note').hidden=true;
  $('#ai-demo').hidden=false;
+ mountAiThresholds($('#ai-demo'));
+ mountAiThresholds($('#ai-upload'));
  $('#led-panel').hidden=false;
  try{pendingCloudCaptureId=sessionStorage.getItem(CAPTURE_SESSION_KEY);}catch{}
  updateCaptureButton();
@@ -384,6 +392,7 @@ async function openImage(id){
    detail.querySelector('[data-ai-run]').addEventListener('click',()=>analyzeAiPhoto(detail,mediaPath(row.id)));
    detail.querySelector('[data-ai-cancel]').addEventListener('click',()=>cancelAiPanel(detail));
   }
+  if(!row.deleted_at)mountAiThresholds(detail);
   if(canManageDashboard()){
    const controls=document.createElement('div');controls.className='image-management';
    controls.innerHTML=row.deleted_at?'<button type="button" class="button secondary" data-image-restore>Khôi phục ảnh</button>':`<button type="button" class="button image-delete" data-image-delete>Xóa ảnh</button><div class="image-delete-confirm" hidden><p>Chuyển ảnh này vào Thùng rác? Bạn có thể khôi phục lại trong mục Thùng rác.</p><div class="actions"><button type="button" class="button image-delete" data-image-confirm>Xác nhận xóa</button><button type="button" class="button secondary" data-image-cancel>Giữ lại ảnh</button></div></div>`;
@@ -446,7 +455,51 @@ function resetAiResult(panel){
  }
 }
 
-function requestAiInference(panel,input){
+let aiThresholdDefaults;
+function mountAiThresholds(panel){
+ const button=panel.querySelector('[data-ai-run]');
+ if(!button||panel.querySelector('.ai-thresholds'))return;
+ const controls=document.createElement('details');
+ controls.className='ai-thresholds';
+ controls.innerHTML=`<summary>Chỉnh ngưỡng AI</summary>
+  <div class="form-grid">
+   <label>Phát hiện côn trùng (%)<input type="number" min="5" max="95" step="0.1" inputmode="decimal" name="insect_threshold"></label>
+   <label>Nhận diện loài (%)<input type="number" min="5" max="95" step="0.1" inputmode="decimal" name="species_threshold"></label>
+  </div>
+  <p>Ngưỡng phát hiện lọc khung côn trùng chung. Ngưỡng nhận diện lọc nhãn loài. Tăng ngưỡng có thể giảm nhận nhầm và bỏ sót nhiều hơn.</p>
+  <p>Để trống để dùng mặc định. Kết quả thử có thể tải xuống; thư viện và cảnh báo tự động dùng ngưỡng hệ thống.</p>
+  <button class="button secondary" type="button">Về mặc định</button>`;
+ (button.closest('.actions, .ai-controls')??button).before(controls);
+ controls.querySelector('button').addEventListener('click',()=>{
+  for(const input of controls.querySelectorAll('input'))input.value='';
+ });
+ controls.addEventListener('toggle',()=>{
+  if(!controls.open)return;
+  aiThresholdDefaults??=api('/static/ai/model.json').catch(()=>{aiThresholdDefaults=null;return null;});
+  aiThresholdDefaults.then(config=>{
+   if(!config)return;
+   for(const input of controls.querySelectorAll('input')){
+    const value=config[input.name];
+    if(Number.isFinite(value))input.placeholder=`Mặc định ${number(value*100,1)}%`;
+   }
+  });
+ });
+}
+
+function readAiThresholds(panel){
+ const trial={};
+ for(const input of panel.querySelectorAll('.ai-thresholds input')){
+  if(!input.validity.valid){
+   input.closest('details').open=true;
+   input.reportValidity();
+   return null;
+  }
+  if(input.value!=='')trial[input.name]=input.valueAsNumber/100;
+ }
+ return trial;
+}
+
+function requestAiInference(panel,input,trialThresholds){
  activeAiJob?.cancel();
  aiWorker??=new Worker('/static/ai-inference.js');
  const worker=aiWorker, id=++aiRequestId;
@@ -481,11 +534,13 @@ function requestAiInference(panel,input){
    fail(new Error('Trình duyệt chưa khởi động được mô hình AI.'));
   };
   worker.onmessageerror=()=>fail(new Error('Trình duyệt chưa đọc được kết quả AI.'));
-  try{worker.postMessage(input instanceof Blob?{id,file:input}:{id,imageUrl:input});}catch(error){fail(error);}
+  try{
+   worker.postMessage({id, ...(input instanceof Blob?{file:input}:{imageUrl:input}),trialThresholds});
+  }catch(error){fail(error);}
  });
 }
 
-function renderAiResult(panel,{width,height,detections,model_version,truncated}){
+function renderAiResult(panel,{width,height,detections,model_version,truncated,insect_threshold,species_threshold,trial=false}){
  if(!Number.isInteger(width)||width<1||!Number.isInteger(height)||height<1||!Array.isArray(detections)){
   throw new Error('Mô hình trả về kết quả ảnh không hợp lệ.');
  }
@@ -506,11 +561,16 @@ function renderAiResult(panel,{width,height,detections,model_version,truncated})
  overlay.toggleAttribute('hidden',boxes.length===0);
  const result=panel.querySelector('.ai-result');
  result.innerHTML=`<strong>Kết quả nhận diện</strong><div class="ai-counts"><span>Côn trùng <b>${truncated?'≥ ':''}${boxes.length}</b></span><span>Gợi ý loài <b>${boxes.length-counts.unknown}</b></span><span>Chưa rõ loài <b>${counts.unknown}</b></span></div><div class="ai-species-info">${Object.entries(aiInfo).filter(([code])=>counts[code]>0).map(([code,[host,note]])=>`<article><div class="ai-species-heading"><h3>${esc(aiSpecies[code])}</h3><span class="tag">${counts[code]} con</span></div><p><strong>Cây ký chủ:</strong> ${esc(host)}</p><p>${esc(note)}</p></article>`).join('')}</div>`;
- const download=document.createElement('button');download.type='button';download.className='button secondary';download.textContent='Tải ảnh có khung';
+ const download=document.createElement('button');download.type='button';download.className='button secondary';download.textContent=androidCamera?'Chia sẻ ảnh có khung':'Tải ảnh có khung';
+ if(Number.isFinite(insect_threshold)&&Number.isFinite(species_threshold)){
+  const thresholds=document.createElement('small');
+  thresholds.textContent=`Ngưỡng dùng cho ảnh này · Phát hiện ${number(insect_threshold*100,1)}% · Nhận diện loài ${number(species_threshold*100,1)}%`;
+  result.append(thresholds);
+ }
  download.addEventListener('click',()=>action(download,()=>downloadProcessedPhoto(panel,{detections})));
  result.append(download);
  result.hidden=false;
- if(cloudMode&&panel.id==='ai-demo')prepareDemoResultTest(model_version,counts).catch(error=>{
+ if(cloudMode&&panel.id==='ai-demo'&&!trial)prepareDemoResultTest(model_version,counts).catch(error=>{
   $('#ai-demo-telegram-status').textContent=error.message;
  });
 }
@@ -555,21 +615,25 @@ if(cloudMode){
 async function analyzeAiPhoto(panel,imageUrl){
  if(!imageUrl)return;
  const button=panel.querySelector('[data-ai-run]');if(button.disabled)return;
+ const trialThresholds=readAiThresholds(panel);
+ if(!trialThresholds)return;
+ const trial=Object.keys(trialThresholds).length>0;
  const photoId=typeof imageUrl==='string'?/^\/media\/([a-f0-9-]{36})$/i.exec(imageUrl)?.[1]:null;
  let claim;
  button.disabled=true;const cancel=panel.querySelector('[data-ai-cancel]');if(cancel)cancel.hidden=false;
  resetAiResult(panel);aiStatus(panel,'Đang chuẩn bị mô hình AI…');
  try{
-  if(photoId&&canManageDashboard()){
+  if(!trial&&photoId&&canManageDashboard()){
    claim=await api(`/api/images/${photoId}/analysis/claim?reanalyze=1`,{method:'POST'});
    if(claim.already_completed){renderAiResult(panel,claim.result);aiStatus(panel,'Kết quả và khung đã được lưu.');return;}
   }
-  let result=await requestAiInference(panel,imageUrl);
+  let result=await requestAiInference(panel,imageUrl,trial?trialThresholds:undefined);
   if(claim){
    const saved=await api(`/api/images/${photoId}/analysis/complete`,{method:'POST',body:{lease_token:claim.lease_token,result}});
    claim=null;result=saved.result;await loadImages();
   }
-  renderAiResult(panel,result);aiStatus(panel,photoId&&canManageDashboard()?'Đã lưu kết quả và khung vào thư viện.':'Đã phân tích xong.');
+  renderAiResult(panel,{...result,trial});
+  aiStatus(panel,trial?'Đã phân tích thử với ngưỡng đã chọn.':photoId&&canManageDashboard()?'Đã lưu kết quả và khung vào thư viện.':'Đã phân tích xong.');
  }catch(error){if(error.name!=='AbortError')aiStatus(panel,error.message||'Chưa phân tích được ảnh.',true);}
  finally{
   if(claim?.lease_token)await api(`/api/images/${photoId}/analysis/fail`,{method:'POST',body:{lease_token:claim.lease_token}}).catch(()=>{});
@@ -629,6 +693,16 @@ async function downloadProcessedPhoto(panel,result){
   ctx.fillText(a.name,a.labelX+a.padding,a.labelY+a.font*1.08);
  }
  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.92));if(!blob)throw new Error('Chưa xuất được ảnh.');
+ if(androidCamera&&window.GardenCameraExport){
+  const data=await new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onload=()=>resolve(reader.result);
+   reader.onerror=()=>reject(new Error('Chưa đọc được ảnh để chia sẻ.'));
+   reader.readAsDataURL(blob);
+  });
+  window.GardenCameraExport.postMessage(data);
+  return;
+ }
  const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='PTIT-anh-da-xu-ly.jpg';link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
 
@@ -646,6 +720,7 @@ function clearUpload(){
  if(uploadPreview)URL.revokeObjectURL(uploadPreview);
  uploadPreview=null;
  $('#image-upload').value='';
+ $('#phone-photo').value='';
  panel.hidden=true;
 }
 async function chooseUpload(file){
@@ -761,7 +836,7 @@ function rememberCloudCapture(id){
 }
 
 function updateCaptureButton(){
- $('#capture-button').lastChild.textContent=pendingCloudCaptureId?'Kiểm tra lại':'Chụp ảnh ngay';
+ $('#capture-button').lastChild.textContent=pendingCloudCaptureId?'Kiểm tra lại':androidCamera?'Chụp bằng camera trạm':'Chụp ảnh ngay';
 }
 
 async function requestCloudCapture(path,options,deadline,onReconnect){
@@ -1180,7 +1255,14 @@ $('#capture-button').addEventListener('click',e=>action(e.currentTarget,async()=
  toast('Đã chụp ảnh mô phỏng.');
 }));
 $('#choose-image').addEventListener('click',()=>$('#image-upload').click());
-$('#image-upload').addEventListener('change',e=>action(null,()=>chooseUpload(e.target.files[0])));
+$('#phone-camera').addEventListener('click',()=>$('#phone-photo').click());
+for(const id of ['image-upload','phone-photo']){
+ $('#'+id).addEventListener('change',event=>{
+  const file=event.target.files[0];
+  event.target.value='';
+  action(null,()=>chooseUpload(file));
+ });
+}
 $('#clear-upload').addEventListener('click',clearUpload);
 $('#ai-upload [data-ai-run]').addEventListener('click',()=>analyzeAiPhoto($('#ai-upload'),uploadFile));
 $('#ai-upload [data-ai-cancel]').addEventListener('click',()=>cancelAiPanel($('#ai-upload')));

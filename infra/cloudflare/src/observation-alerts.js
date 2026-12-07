@@ -3,7 +3,7 @@ const MAX_GAP=120000,VERSION=2;
 export class ObservationRuleError extends Error{constructor(status,message){super(message);this.status=status;}}
 export function defaultConfig(cropId='guava'){
   const crop=Knowledge.crops[cropId];
-  return {active_crop:cropId,profile_revision:1,crop,crops:crop.pest_codes?Knowledge.gardenCrops:Object.values(Knowledge.crops).filter(c=>!c.pest_codes),rules:Knowledge.rules.map(rule=>({...rule,crop_id:cropId,
+  return {active_crop:cropId,profile_revision:1,crop,crops:Knowledge.fruitCrops,rules:Knowledge.rules.map(rule=>({...rule,crop_id:cropId,
     enabled:true,revision:1,effective_at:0,parameters:rule.id==='humid_environment'?{...crop.climate_defaults}:rule.id==='soil_wet'?
       {dry_raw:null,wet_raw:null,wet_index:85,hold_minutes:120,cooldown_minutes:360}:{species_thresholds:Knowledge.pestAlertThresholds()}}))};
 }
@@ -39,13 +39,8 @@ export function validateRuleParameters(id,p){
 }
 export async function updateObservationRule(db,id,body){
   if(!Knowledge.rules.some(r=>r.id===id))throw new ObservationRuleError(404,'Không có loại cảnh báo này.');
-  if(!exactKeys(body,['crop_id','revision','enabled','parameters'])||!Object.hasOwn(Knowledge.crops,body.crop_id)||!integer(body.revision,1,1e9)||typeof body.enabled!=='boolean')throw new ObservationRuleError(422,'Dữ liệu thiết lập không hợp lệ.');
+  if(!exactKeys(body,['crop_id','revision','enabled','parameters'])||!Knowledge.isFruitCrop(body.crop_id)||!integer(body.revision,1,1e9)||typeof body.enabled!=='boolean')throw new ObservationRuleError(422,'Dữ liệu thiết lập không hợp lệ.');
   const parameters=validateRuleParameters(id,body.parameters);
-  const supported=Knowledge.crops[body.crop_id].pest_codes;
-  if(id==='pest_image'&&supported&&Object.entries(parameters.species_thresholds)
-    .some(([code,threshold])=>threshold!==null&&code!=='unknown'&&!supported.includes(code))) {
-    throw new ObservationRuleError(422,'Loài được chọn không thuộc hồ sơ cây đang theo dõi.');
-  }
   const now=Date.now();
   const [saved]=await db.batch([
     db.prepare('UPDATE observation_rules SET enabled=?,parameters=?,revision=revision+1,updated_at=? WHERE crop_id=? AND id=? AND revision=? RETURNING revision')
@@ -58,7 +53,7 @@ export async function updateObservationRule(db,id,body){
   return observationConfig(db);
 }
 export async function setObservationCrop(db,body){
-  if(!exactKeys(body,['crop_id','revision'])||!Object.hasOwn(Knowledge.crops,body.crop_id)||!integer(body.revision,1,1e9))throw new ObservationRuleError(422,'Hồ sơ cây không hợp lệ.');
+  if(!exactKeys(body,['crop_id','revision'])||!Knowledge.isFruitCrop(body.crop_id)||!integer(body.revision,1,1e9))throw new ObservationRuleError(422,'Hồ sơ cây ăn quả không hợp lệ.');
   const now=Date.now();
   const [saved]=await db.batch([
     db.prepare('UPDATE observation_profile SET crop_id=?,revision=revision+1,activated_at=? WHERE id=1 AND revision=? RETURNING revision').bind(body.crop_id,now,body.revision),
