@@ -887,6 +887,12 @@ class _PumpScreenState extends State<PumpScreen> {
       (run) => _activeRunStates.contains(run['state']),
     );
     final guard = object(_data?['spray_guard']);
+    final rain = guard['rain_do'];
+    final rainStatus =
+        guard['detail']?.toString() ??
+        (guard['allows_start'] == true
+            ? 'Mẫu mưa mới nhất xác nhận khô.'
+            : 'Chưa đọc được trạng thái mưa.');
     final water = object(_data?['water']);
     final waterTracked = widget.spray || object(water['refill'])['shared'] == 1;
     final canStart =
@@ -913,10 +919,13 @@ class _PumpScreenState extends State<PumpScreen> {
               child: ListTile(
                 title: const Text('Trạng thái mưa'),
                 subtitle: Text(
-                  guard['detail']?.toString() ??
-                      (_data?['spray_demo_available'] == true
-                          ? 'Mẫu mưa mới nhất xác nhận khô.'
-                          : 'Máy chủ chưa mở phun nước thử.'),
+                  [
+                    rain == 0 || rain == 1
+                        ? '$rainStatus (DO $rain)'
+                        : rainStatus,
+                    if (_data?['spray_demo_available'] == false)
+                      'Máy chủ chưa mở phun nước thử.',
+                  ].join('\n'),
                 ),
               ),
             ),

@@ -1,7 +1,7 @@
 name: ptit_garden
 description: "Ứng dụng Android cho PTIT Garden."
 publish_to: 'none'
-version: 0.1.4+5
+version: 0.1.5+6
 
 environment:
   sdk: ^3.14.0

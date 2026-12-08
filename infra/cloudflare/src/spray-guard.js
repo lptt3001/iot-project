@@ -5,13 +5,22 @@ export const rainReason = {
   RAIN_UNKNOWN: "Chưa có số đo mưa hợp lệ.",
 };
 
+export function rainDoForDisplay(measurements) {
+  const value = measurements.rain_do;
+  if (value !== 0 && value !== 1) return null;
+  const activeLow = measurements.rain_do_active_low === true;
+  const activeHigh = measurements.rain_do_active_high === true;
+  if (activeLow !== activeHigh) return activeLow ? value : 1 - value;
+  return null;
+}
+
 export function demoEnabled(env) {
   return env.SPRAY_WATER_DEMO === "1" && Boolean(env.PUMP_DEVICE_TOKEN);
 }
 
 // Bind the Worker time first. A missing sample still produces a guard row.
 export const RAIN_GUARD = `WITH guard AS (
-  SELECT message_id, observed_at, CASE
+  SELECT message_id, observed_at, rain_do, CASE
     WHEN observed_at IS NULL OR observed_at>clock.now OR rain_do IS NULL OR rain_do NOT IN (0,1)
       THEN 'RAIN_UNKNOWN'
     WHEN observed_at<clock.now-${RAIN_MAX_AGE_MS} THEN 'RAIN_STALE'
@@ -29,6 +38,7 @@ export function publicGuard(row) {
     reason_code: code,
     detail: rainReason[code] ?? null,
     observed_at: row.observed_at,
+    rain_do: code === null || code === "RAIN_WET" ? row.rain_do : null,
     max_age_s: RAIN_MAX_AGE_MS / 1000,
   };
 }

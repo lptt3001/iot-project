@@ -52,7 +52,7 @@ const FIELDS = {
 };
 const ALLOWED_KEYS = new Set([
   "schema_version", "device_id", "farm_id", "message_id", "observed_at", "measurements",
-  "battery_v", "rssi_dbm", "source",
+  "battery_v", "rssi_dbm", "source", "rain_do_active_low", "rain_do_active_high",
 ]);
 const HEADERS = {
   "Cache-Control": "no-store",
@@ -192,9 +192,11 @@ function parseTelemetry(raw, now) {
   }
   const observed = Date.parse(data.observed_at);
   const measurements = Object.entries(data.measurements);
+  const rainPolarity = ["rain_do_active_low", "rain_do_active_high"].filter(key => Object.hasOwn(data, key));
   if (!Number.isFinite(observed) || observed < now - HISTORY_MS || observed > now + 300000 ||
       new Date(observed).toISOString().slice(0, 19) !== data.observed_at.slice(0, 19) ||
-      measurements.length === 0 ||
+      measurements.length === 0 || rainPolarity.length > 1 ||
+      rainPolarity.some(key => data[key] !== true) ||
       measurements.some(([key, value]) => key !== "rain_do" &&
         (!Object.hasOwn(FIELDS, key) || !validNumber(value, FIELDS[key]))) ||
       (Object.hasOwn(data, "battery_v") && !validNumber(data.battery_v, [0, 30])) ||
@@ -202,6 +204,7 @@ function parseTelemetry(raw, now) {
     throw invalid();
   }
   if (!validNumber(data.measurements.rain_do, FIELDS.rain_do)) delete data.measurements.rain_do;
+  else if (rainPolarity.length) data.measurements[rainPolarity[0]] = true;
   return { ...data, observed };
 }
 

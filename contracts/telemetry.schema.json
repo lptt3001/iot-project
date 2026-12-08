@@ -4,9 +4,12 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "message_id", "device_id", "farm_id", "observed_at", "measurements"],
+  "not": {"required": ["rain_do_active_low", "rain_do_active_high"]},
   "properties": {
     "schema_version": {"const": 1},
     "source": {"enum": ["simulation", "hardware", "mqtt"]},
+    "rain_do_active_low": {"const": true, "description": "Identifies rain_do as 1 for dry and 0 for wet. Required to authorize spraying."},
+    "rain_do_active_high": {"const": true, "description": "Legacy telemetry used 1 for wet and 0 for dry."},
     "message_id": {"type": "string", "format": "uuid"},
     "device_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"},
     "farm_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"},

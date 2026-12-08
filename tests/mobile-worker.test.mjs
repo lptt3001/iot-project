@@ -13,7 +13,7 @@ function fixture(t) {
   db.exec("PRAGMA foreign_keys=ON");
   for (const file of [
     "schema", "alerts", "auth", "register", "plant-health", "pwa", "mobile-push", "spray-policy",
-    "pump-water-safety", "camera-requests", "automation", "telegram", "telegram-pairing",
+    "pump-water-safety", "rain-do-active-low", "camera-requests", "automation", "telegram", "telegram-pairing",
     "station-startups", "telegram-recipients",
   ]) {
     db.exec(readFileSync(new URL(`../infra/cloudflare/${file}.sql`, import.meta.url), "utf8"));
@@ -93,11 +93,12 @@ async function pumpFixture(t) {
     assert.equal(response.status, 200, await response.clone().text());
     return response.json();
   };
-  const sample = async (rain, at = clock, id = crypto.randomUUID()) => {
+  const sample = async (rain, at = clock, id = crypto.randomUUID(), polarity = "rain_do_active_low") => {
     const response = await call(station + "/telemetry", { method: "POST", token: env.DEVICE_TOKEN, body: {
       schema_version: 1, farm_id: "farm-demo", device_id: "station-001", message_id: id,
       observed_at: new Date(at).toISOString(),
       measurements: { temperature_c: 23, ...(rain === undefined ? {} : { rain_do: rain }) },
+      ...(polarity ? { [polarity]: true } : {}),
     } });
     assert.equal(response.status, 200, await response.clone().text());
     return response.json();
@@ -134,9 +135,18 @@ async function code(response, status, expected) {
 test("Latest station sample gates manual, alert and automatic starts while stop and reject remain available", async t => {
   const f = await pumpFixture(t);
   await code(await f.start(), 409, "RAIN_UNKNOWN");
+  f.advance(1000);
+  await f.sample(1, undefined, undefined, null);
+  await code(await f.start(), 409, "RAIN_UNKNOWN");
+  assert.equal((await (await f.api("/api/dashboard")).json()).devices[0].rain_do, null);
+  f.advance(1000);
+  await f.sample(0, undefined, undefined, "rain_do_active_high");
+  await code(await f.start(), 409, "RAIN_UNKNOWN");
+  assert.equal((await (await f.api("/api/dashboard")).json()).devices[0].rain_do, 1);
   assert.equal((await f.api("/api/spray/settings", { automatic: true, water_confirmed: true }, "PUT")).status, 200);
   f.advance(1000);
   await f.sample(1);
+  assert.equal((await f.pumps()).spray_guard.rain_do, 1);
   f.pest("approved-once");
   const approvals = await Promise.all([f.decide("approved-once"), f.decide("approved-once")]);
   const [first, second] = await Promise.all(approvals.map(response => response.json()));
@@ -150,6 +160,7 @@ test("Latest station sample gates manual, alert and automatic starts while stop 
   assert.equal((await (await f.api("/api/alerts/notified-while-dry/spray")).json()).spray_guard.state, "dry");
   f.advance(1000);
   await f.sample(0);
+  assert.equal((await f.pumps()).spray_guard.rain_do, 0);
   await code(await f.start(), 409, "RAIN_WET");
   await code(await f.decide("notified-while-dry"), 409, "RAIN_WET");
   await runAutomaticSpray(f.env);
@@ -402,7 +413,7 @@ test("Android account permissions, FCM test, alert delivery and detail", async t
   env.SPRAY_WATER_DEMO = "1";
   env.PUMP_DEVICE_TOKEN = "local-pump";
   db.prepare("INSERT INTO telemetry(message_id,observed_at,received_at,measurements) VALUES(?,?,?,?)")
-    .run(crypto.randomUUID(), Date.now(), Date.now(), '{"rain_do":1}');
+    .run(crypto.randomUUID(), Date.now(), Date.now(), '{"rain_do":1,"rain_do_active_low":true}');
   const adapter = (await call("/api/spray/settings", { cookie: member })).json();
   assert.equal((await adapter).automatic, false);
   assert.equal((await settings(member, true)).status, 403);

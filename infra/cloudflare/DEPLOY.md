@@ -20,7 +20,7 @@ Các chức năng bản mẫu gồm tưới theo thời lượng do admin đặt
 
 Đợi bơm kết thúc lượt đang hoạt động. Trên cả DB mới và DB đã triển khai, chạy `spray-policy.sql` và các schema PWA/FCM trước, rồi áp dụng **một lần** `wrangler d1 execute ptit-garden --remote --file=pump-water-safety.sql` trước khi deploy Worker. Nếu cần kiểm tra DB đã cập nhật, chạy `PRAGMA table_info(pump_runs)` và kiểm tra cột `device_reported_at`. Dữ liệu thời gian relay của các lượt cũ để trống.
 
-Chỉ bật `SPRAY_WATER_DEMO=1` khi thử với nước sạch và dây mưa đã được xác nhận. Worker dùng mẫu mới nhất của trạm theo giờ đo, tối đa 30 giây, với `0` là ướt và `1` là khô. Trạm điều khiển relay cũng đọc cảm biến tại chỗ. Khi mất kết nối và sau khi được giao, lịch sử có thể ghi “Mất xác nhận”; báo cáo đến muộn cập nhật kết quả riêng trên chính lượt đó.
+Sau `pump-water-safety.sql`, áp dụng `rain-do-active-low.sql` trước khi triển khai Worker và nạp firmware mới. Worker chỉ cấp lệnh khi mẫu mới nhất có `rain_do_active_low: true` và `rain_do: 1` (khô) trong vòng 30 giây. `rain_do: 0` nghĩa là ướt. Mẫu cũ thiếu cờ được ghi là chưa xác định. Cờ cũ `rain_do_active_high` chỉ dùng để quy đổi số đo khi hiển thị. Chỉ bật `SPRAY_WATER_DEMO=1` khi thử với nước sạch và đã kiểm tra dây mưa. Trạm điều khiển relay cũng đọc cảm biến tại chỗ. Khi mất kết nối và sau khi được giao, lịch sử có thể ghi “Mất xác nhận”; báo cáo đến muộn cập nhật kết quả riêng trên chính lượt đó.
 
 | API | Nội dung |
 | --- | --- |

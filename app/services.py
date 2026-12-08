@@ -33,6 +33,9 @@ def ingest(db, topic, data):
     if not device or not device['enabled']:
         raise ValueError('Unknown, disabled or mismatched device')
     m = data['measurements']
+    rain_do = m.get('rain_do')
+    if rain_do is not None and data.get('rain_do_active_high') is True:
+        rain_do = 1 - rain_do
     inserted = db.execute('''INSERT INTO iot.sensor_readings
         (observed_at,device_id,farm_id,message_id,temperature_c,air_humidity_pct,soil_moisture_pct,battery_v,rssi_dbm,
          soil_raw,light_do,rain_do,source)
@@ -40,7 +43,7 @@ def ingest(db, topic, data):
         ON CONFLICT (device_id,observed_at,message_id) DO NOTHING''',
         (data['observed_at'], data['device_id'], data['farm_id'], data['message_id'],
          m.get('temperature_c'), m.get('air_humidity_pct'), m.get('soil_moisture_pct'), data.get('battery_v'), data.get('rssi_dbm'),
-         m.get('soil_raw'),m.get('light_do'),m.get('rain_do'),data.get('source','mqtt'))).rowcount
+         m.get('soil_raw'),m.get('light_do'),rain_do,data.get('source','mqtt'))).rowcount
     db.execute('UPDATE iot.devices SET last_seen_at=now() WHERE id=%s', (data['device_id'],))
     if inserted:
         alerts.evaluate(db, data['farm_id'], data['device_id'])

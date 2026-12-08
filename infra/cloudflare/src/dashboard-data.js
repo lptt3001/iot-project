@@ -1,3 +1,5 @@
+import { rainDoForDisplay } from "./spray-guard.js";
+
 const STATION = "station-001";
 const MINUTE_MS = 60000;
 const RECENT_READING_LIMIT = 100;
@@ -40,7 +42,7 @@ function measurements(reading) {
     soil_moisture_pct: fields.soil_moisture_pct ?? null,
     soil_raw: fields.soil_raw ?? null,
     light_do: fields.light_do ?? null,
-    rain_do: fields.rain_do ?? null,
+    rain_do: rainDoForDisplay(fields),
     battery_v: reading?.battery_v ?? null,
     rssi_dbm: reading?.rssi_dbm ?? null,
   };

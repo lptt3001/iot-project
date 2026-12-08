@@ -105,6 +105,7 @@ inline bool makeTelemetry(String& json, const String& id, time_t observedAt,
   json += F("\",\"measurements\":{");
   json += measurements;
   json += '}';
+  if (rain == 0 || rain == 1) json += F(",\"rain_do_active_low\":true");
   if (rssi >= -127 && rssi <= 0) {
     snprintf(value, sizeof(value), "%d", rssi);
     json += F(",\"rssi_dbm\":");

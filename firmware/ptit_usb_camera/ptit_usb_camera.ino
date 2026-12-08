@@ -99,7 +99,7 @@ void setup() {
   pinMode(TRAP_LED,OUTPUT); digitalWrite(TRAP_LED,HIGH);
   pinMode(FLASH_LED,OUTPUT); digitalWrite(FLASH_LED,LOW);
   pinMode(CAMERA_PWDN,OUTPUT); digitalWrite(CAMERA_PWDN,HIGH);
-  pinMode(LIGHT_PIN,INPUT); pinMode(RAIN_PIN,INPUT); pinMode(SOIL_PIN,INPUT);
+  pinMode(LIGHT_PIN,INPUT); pinMode(RAIN_PIN,INPUT_PULLDOWN); pinMode(SOIL_PIN,INPUT);
   analogReadResolution(12); analogSetPinAttenuation(SOIL_PIN,ADC_11db);
   dht.begin();
   xTaskCreate(trapTask,"trap",2048,nullptr,1,nullptr);
@@ -126,7 +126,7 @@ void loop() {
     lastSensor=millis();
     float t=dht.readTemperature(), h=dht.readHumidity();
     uint32_t sum=0; for(int i=0;i<16;i++) {sum+=analogRead(SOIL_PIN); delay(2);}
-    Serial.printf("T=%.1f C | RH=%.1f %% | light=%d | rain=%d | soil=%u\n",
+    Serial.printf("T=%.1f C | RH=%.1f %% | light=%d | rain=%d | soil=%u | rain_do_active_low=1\n",
       t,h,digitalRead(LIGHT_PIN),digitalRead(RAIN_PIN),unsigned(sum/16));
   }
   if(millis()-lastAutomatic>=30UL*60UL*1000UL) {

@@ -39,7 +39,7 @@ Cài ESP32 Arduino core và ArduinoJson 7, chạy `scripts/build_pump_firmware.p
 
 Khởi động lại demo với `python scripts/hardware_demo.py --external-pump` ở cổng mặc định 8791. Bật Wokwi Private IoT Gateway để firmware vào Wi-Fi `Wokwi-GUEST` và gọi `host.wokwi.internal:8791`. Lúc này LED trong mạch ảo sẽ biểu diễn lệnh từ web. Chế độ chạy mặc định dùng bơm Python nên không cần Wokwi hay thiết bị thật. [Tài liệu mạng Wokwi](https://docs.wokwi.com/guides/esp32-wifi).
 
-Chọn khô và tạo lượt phun 15 giây. Khi LED sáng, chuyển công tắc sang ướt. Firmware theo dõi GPIO14 bằng bộ định thời 10 ms riêng với HTTP, cắt đầu ra và báo `LOCAL_RAIN` cùng thời gian relay bật cho Worker. Có thể lặp bài thử ở chế độ tưới để kiểm tra công tắc mưa không chặn tưới.
+GPIO14 ở mức `1` khi khô và `0` khi ướt hoặc rút cảm biến. Chọn khô và tạo lượt phun 15 giây. Khi LED sáng, chuyển công tắc sang ướt. Firmware theo dõi GPIO14 bằng bộ định thời 10 ms riêng với HTTP, cắt đầu ra và báo `LOCAL_RAIN` cùng thời gian relay bật cho Worker. Có thể lặp bài thử ở chế độ tưới để kiểm tra công tắc mưa không chặn tưới.
 
 ## Kiểm tra trên bàn với nước sạch
 

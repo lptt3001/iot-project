@@ -454,7 +454,7 @@ void setup() {
   pinMode(CAMERA_PWDN, OUTPUT);
   digitalWrite(CAMERA_PWDN, HIGH);
   pinMode(LIGHT_PIN, INPUT);
-  pinMode(RAIN_PIN, INPUT);
+  pinMode(RAIN_PIN, INPUT_PULLDOWN);
   pinMode(SOIL_PIN, INPUT);
   analogReadResolution(12);
   analogSetPinAttenuation(SOIL_PIN, ADC_11db);

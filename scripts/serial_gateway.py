@@ -144,6 +144,10 @@ def main():
                         message = dict(schema_version=1,message_id=str(uuid.uuid4()),device_id=args.device,
                             farm_id='farm-demo',observed_at=datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),
                             source='hardware',measurements=values)
+                        # Older USB sketches logged the active-low GPIO without the suffix.
+                        polarity = ('rain_do_active_high' if line.endswith(' | rain_do_active_high=1')
+                                    else 'rain_do_active_low')
+                        message[polarity] = True
                         validate_message(topic,message)
                         with spool:
                             spool.execute('INSERT INTO pending VALUES (?,?,?)',

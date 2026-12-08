@@ -161,9 +161,13 @@
         : "Hãy kiểm tra kết nối hoặc cấu hình D1.";
       const guard = latest?.spray_guard;
       const blocked = mode === "spray" && (!guard?.allows_start || !latest?.spray_demo_available);
-      if (mode === "spray") panel.querySelector("[data-spray-guard]").textContent =
-        guard?.detail ?? (latest?.spray_demo_available ? "Mẫu mưa mới nhất xác nhận khô."
-          : latest ? "Máy chủ chưa mở phun nước thử." : "Chưa đọc được trạng thái mưa.");
+      if (mode === "spray") {
+        const rain = guard?.detail ?? (guard?.allows_start
+          ? "Mẫu mưa mới nhất xác nhận khô." : "Chưa đọc được trạng thái mưa.");
+        const reading = guard?.rain_do == null ? rain : `${rain} (DO ${guard.rain_do})`;
+        panel.querySelector("[data-spray-guard]").textContent = latest?.spray_demo_available === false
+          ? `${reading} Máy chủ chưa mở phun nước thử.` : reading;
+      }
       panel.querySelector("[type=submit]").disabled = busy || !latest?.online || any || blocked;
       panel.querySelector("[data-stop]").disabled = busy || (latest !== null && !active);
       const list = document.querySelector(`[data-history="${mode}"]`);

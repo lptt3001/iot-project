@@ -123,7 +123,7 @@ UPDATE observation_rules SET parameters=json_set(parameters,'$.hold_minutes',1)
             subprocess.run(command + ['d1', 'execute', 'DB', '--local', '--file', str(schema)] + arguments,
                            cwd=CLOUD, env=environment, check=True, stdout=subprocess.DEVNULL)
             (STATE / 'schema-ready').touch()
-        for migration in ('pump-water-safety', 'garden-irrigation', 'fruit-irrigation'):
+        for migration in ('pump-water-safety', 'rain-do-active-low', 'garden-irrigation', 'fruit-irrigation'):
             marker = STATE / f'{migration}-ready'
             if not marker.exists():
                 subprocess.run(command + ['d1', 'execute', 'DB', '--local', '--file',
@@ -197,7 +197,7 @@ class SimulatedDevices:
         payload = {
             'schema_version': 1, 'device_id': 'station-001', 'farm_id': 'farm-demo',
             'message_id': str(uuid.uuid4()), 'observed_at': observed.isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
-            'measurements': measurements, 'rssi_dbm': -55,
+            'measurements': measurements, 'rssi_dbm': -55, 'rain_do_active_low': True,
         }
         self.worker.request(DEVICE + '/telemetry', 'POST', payload, token=STATION_TOKEN)
 

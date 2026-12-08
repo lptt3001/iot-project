@@ -1,4 +1,5 @@
 import Knowledge from '../knowledge/plant-knowledge.cjs';
+import { rainDoForDisplay } from './spray-guard.js';
 const MAX_GAP=120000,VERSION=2;
 export class ObservationRuleError extends Error{constructor(status,message){super(message);this.status=status;}}
 export function defaultConfig(cropId='guava'){
@@ -93,7 +94,8 @@ export function evaluateConditions(samples,now=Date.now(),config=defaultConfig()
 }
 export function climateMessage(rule,report){
   const m=report.measurements,p=rule.parameters;
-  const observation=rule.id==='soil_wet'?`Đầu dò đất: ADC ${m.soil_raw}, chỉ số ướt tương đối ${rule.wet_index.toFixed(1)}%. Cảm biến mưa: ${m.rain_do===0?'báo ướt':m.rain_do===1?'khô':'chưa có dữ liệu'}.`:
+  const rain = rainDoForDisplay(m);
+  const observation=rule.id==='soil_wet'?`Đầu dò đất: ADC ${m.soil_raw}, chỉ số ướt tương đối ${rule.wet_index.toFixed(1)}%. Cảm biến mưa: ${rain===0?'báo ướt':rain===1?'khô':'chưa có dữ liệu'}.`:
     `DHT11: nhiệt độ ${m.temperature_c.toFixed(1)}°C, RH ${m.air_humidity_pct.toFixed(1)}%.`;
   const interpretation=rule.id==='soil_wet'?'Đất ướt kéo dài có thể gây thiếu oxy vùng rễ và thuận lợi cho một số tác nhân gây thối rễ; chưa chứng minh rễ đã bệnh.':
     `Điều kiện cần chú ý khi kiểm tra ${report.crop.humid_target}. ${report.crop.climate_reference}`;
