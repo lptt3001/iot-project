@@ -41,7 +41,7 @@ Sketch dùng GPIO4 cho relay, GPIO14 cho cảm biến mưa (`1` khô, `0` ướt
 
 Đèn bẫy nối GPIO12, mặc định kích mức cao. Với LED nhỏ, nối GPIO12 qua điện trở hạn dòng đến LED rồi về GND. Với đèn dùng nguồn riêng, dùng mạch công suất tương thích tín hiệu 3,3 V và giữ GPIO12 ở mức thấp khi khởi động. Đèn đỏ trên bo được giữ tắt.
 
-Đặt lịch trong **Camera & nhận diện → Hẹn giờ đèn bẫy GPIO12**. Chờ web báo **ESP32 đã lưu lịch**, rồi tắt Wi-Fi nhưng giữ nguồn ESP32 để kiểm tra cả giờ bật và giờ tắt. Lịch vẫn lưu sau khi mất nguồn. Sau khi cấp nguồn lại, ESP32 cần đồng bộ giờ trước khi chạy lịch nếu đồng hồ đã mất giờ.
+Đặt lịch trong **Camera & nhận diện → Hẹn giờ đèn bẫy**. Chờ web báo **ESP32 đã lưu lịch**, rồi tắt Wi-Fi nhưng giữ nguồn ESP32 để kiểm tra cả giờ bật và giờ tắt. Lịch vẫn lưu sau khi mất nguồn. Sau khi cấp nguồn lại, ESP32 cần đồng bộ giờ trước khi chạy lịch nếu đồng hồ đã mất giờ.
 
 ## Chạy đúng firmware trên Wokwi
 
