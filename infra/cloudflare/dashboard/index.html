@@ -83,6 +83,7 @@
 </section>
 <section id="page-spray" class="page garden-pump" hidden>
  <div class="page-heading"><div><h1>Phòng trừ sâu hại</h1><p class="subtitle">Xem cảnh báo và điều khiển mẫu phun nước theo yêu cầu.</p></div><a class="button secondary" href="#alerts">Xem cảnh báo</a></div>
+ <div class="spray-layout">
  <article class="card pump-panel" data-pump="spray">
   <div class="card-heading"><div><h2>Bơm phun</h2><p>Kiểm tra khu vực trước khi vận hành mẫu.</p></div><span data-controller>Đang kiểm tra</span></div>
   <p data-spray-guard role="status"></p>
@@ -92,7 +93,34 @@
    <details><summary>Thời lượng (mặc định 5 giây)</summary><label>Số giây phun<input name="seconds" type="number" min="1" max="30" value="5" required></label></details>
   </form>
  </article>
- <article class="card pump-panel">
+ <article class="card spray-bottle-panel" aria-labelledby="spray-bottle-title" data-spray-bottle>
+  <div class="spray-bottle-heading">
+   <h2 id="spray-bottle-title">Chai dung dịch phun</h2>
+   <span class="spray-bottle-capacity">500 mL</span>
+  </div>
+  <p class="spray-bottle-amount" aria-live="polite" aria-atomic="true"><strong data-bottle-ml>—</strong> <span>mL còn lại</span></p>
+  <form data-water="level">
+   <div class="spray-bottle-stage">
+    <div class="spray-bottle-cap" aria-hidden="true"></div>
+    <div class="spray-bottle-body" aria-hidden="true">
+     <div class="spray-bottle-liquid"></div>
+     <div class="spray-bottle-ridges"></div>
+    </div>
+    <ul class="spray-bottle-scale" aria-hidden="true">
+     <li>500</li><li>400</li><li>300</li><li>200</li><li>100</li><li>0</li>
+    </ul>
+    <input class="spray-bottle-slider" data-dashboard-admin hidden disabled
+     type="range" name="level" min="0" max="500" value="0" step="1"
+     aria-label="Điều chỉnh mức dung dịch" aria-orientation="vertical" aria-describedby="spray-bottle-note">
+   </div>
+   <div class="actions spray-bottle-actions" data-dashboard-admin hidden>
+    <button class="button" type="submit" disabled>Lưu mức</button>
+    <button class="button secondary" type="button" data-bottle-cancel hidden>Hủy</button>
+   </div>
+  </form>
+  <p id="spray-bottle-note" class="spray-bottle-note" data-bottle-note>Đang đọc lượng dung dịch.</p>
+ </article>
+ <article class="card pump-panel spray-water-settings">
   <h2>Bình nước</h2>
   <p data-water-summary role="status">Đang đọc số liệu bình nước…</p>
   <details data-dashboard-admin hidden>
@@ -118,6 +146,7 @@
    </div>
   </details>
  </article>
+ </div>
  <article class="card pump-history"><h2>Lịch sử phun</h2><ul data-history="spray"></ul></article>
 </section>
 <section id="page-mobile" class="page" hidden>
@@ -216,4 +245,18 @@
 <div id="toast" role="status" hidden></div>
 <dialog id="telegram-recipients-dialog" aria-labelledby="telegram-list-heading"><button class="dialog-close" aria-label="Đóng danh sách Telegram">×</button><h2 id="telegram-list-heading">Danh sách người kết nối Telegram</h2><p id="telegram-list-summary"></p><div class="actions"><button id="telegram-list-refresh" class="button secondary" type="button">Làm mới danh sách</button><a id="telegram-current-bot" class="button secondary" target="_blank" rel="noopener noreferrer" hidden>Mở bot Telegram ↗</a></div><div id="telegram-recipient-list"></div><p id="telegram-test-status" role="status"></p></dialog>
 <dialog id="push-alert"><button class="dialog-close" type="button" aria-label="Đóng">×</button><h2></h2><p></p><time></time></dialog>
+<dialog id="spray-confirm-dialog" aria-labelledby="spray-confirm-heading" aria-describedby="spray-confirm-instructions">
+ <h2 id="spray-confirm-heading">Xác nhận khu vực phun an toàn</h2>
+ <p id="spray-confirm-instructions">Kiểm tra bình nước sạch và đưa người, vật nuôi ra khỏi vùng phun.</p>
+ <form method="dialog">
+  <label class="check-row spray-confirm-check">
+   <input type="checkbox" name="safeArea" required>
+   <span>Tôi đã kiểm tra và xác nhận khu vực phun an toàn.</span>
+  </label>
+  <div class="actions">
+   <button class="button secondary" type="submit" value="cancel" formnovalidate>Hủy</button>
+   <button class="button" type="submit" value="confirm" disabled>Bật bơm phun</button>
+  </div>
+ </form>
+</dialog>
 </body></html>

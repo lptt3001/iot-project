@@ -1,6 +1,6 @@
 import { PUMP_LEASE_MS, requestStop, RUN_WATER_ML } from "./pump-control.js";
 import { ACTIVE_PUMP_STATES, expirePumps } from "./pump-water.js";
-import { demoEnabled, DRY, logManualBlock, publicGuard, RAIN_GUARD, rainReason } from "./spray-guard.js";
+import { demoEnabled, DRY, logManualBlock, RAIN_GUARD, rainReason, uncheckedRain } from "./spray-guard.js";
 
 const FRESH_MS = 5 * 60000;
 const COOLDOWN_MS = 15 * 60000;
@@ -35,7 +35,7 @@ export async function setSpraySettings(env, account, body, fail) {
 export async function sprayDecision(env, id, account) {
   const now = Date.now();
   const db = env.DB;
-  const [, alerts, guard] = await db.batch([expirePumps(db, now), db.prepare(`SELECT
+  const [, alerts] = await db.batch([expirePumps(db, now), db.prepare(`SELECT
     CASE WHEN i.deleted_at IS NULL THEN i.image_id END AS image_id,
     CAST((${ELIGIBLE} AND i.image_id IS NOT NULL) AS INTEGER) AS eligible,
     d.decision,d.decided_at,d.decided_by,d.run_id,
@@ -47,12 +47,11 @@ export async function sprayDecision(env, id, account) {
     LEFT JOIN pump_water_usage u ON u.run_id=r.id
     LEFT JOIN spray_block_log b ON b.alert_id=a.id AND b.source='automatic'
     WHERE a.id=? AND a.kind='pest'`).bind(now - FRESH_MS, now, id),
-    db.prepare(`${RAIN_GUARD} SELECT * FROM guard`).bind(now),
   ]);
   const alert = alerts.results[0];
   if (!alert) return null;
   return { ...alert, can_manage: account.role === "admin", seconds: SECONDS,
-    spray_demo_available: demoEnabled(env), spray_guard: publicGuard(guard.results[0]) };
+    spray_demo_available: demoEnabled(env), spray_guard: uncheckedRain };
 }
 
 async function enqueue(env, { id, actor, automatic, now }) {
@@ -114,5 +113,15 @@ export async function decideSpray(env, id, account, body, fail) {
 
 export async function runAutomaticSpray(env) {
   if (!demoEnabled(env)) return;
-  await enqueue(env, { actor: "automatic", automatic: true, now: Date.now() });
+  const settings = await env.DB.prepare("SELECT automatic FROM spray_settings WHERE id=1").first();
+  if (settings?.automatic !== 1) return;
+  const now = Date.now();
+  const candidate = await env.DB.prepare(`SELECT 1
+    FROM plant_health_alerts a JOIN images i ON i.image_id=a.image_id
+    WHERE ${ELIGIBLE} AND ${AUTO_ELIGIBLE}
+      AND NOT EXISTS(SELECT 1 FROM spray_decisions WHERE alert_id=a.id)
+      AND NOT EXISTS(SELECT 1 FROM spray_block_log WHERE alert_id=a.id AND source='automatic')
+    LIMIT 1`).bind(now - FRESH_MS, now, now - FRESH_MS, now).first();
+  if (!candidate) return;
+  await enqueue(env, { actor: "automatic", automatic: true, now });
 }

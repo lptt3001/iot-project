@@ -18,6 +18,14 @@
   const panels = [...document.querySelectorAll("[data-pump]")];
   const waterForms = [...document.querySelectorAll("[data-water]")];
   const waterRequests = new WeakMap();
+  const bottleCapacityMl = 500;
+  const bottle = document.querySelector("[data-spray-bottle]");
+  const bottleAmount = bottle?.querySelector("[data-bottle-ml]");
+  const bottleNote = bottle?.querySelector("[data-bottle-note]");
+  const bottleSlider = bottle?.querySelector("input[name=level]");
+  const bottleSave = bottle?.querySelector("button[type=submit]");
+  const bottleCancel = bottle?.querySelector("[data-bottle-cancel]");
+  let bottleDraft = null;
   const ml = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 });
   let busy = false;
   let refreshing = false;
@@ -146,12 +154,55 @@
     return status.join(" · ");
   }
 
+
+  function hasActivePump(data) {
+    return data && [...data.irrigation, ...data.spray].some(row => activeStates.has(row.state));
+  }
+
+  function renderSprayBottle(water, pumpActive) {
+    const recorded = water?.refill && Number.isFinite(water.remaining_ml)
+      ? Math.max(0, water.remaining_ml) : null;
+    const remaining = bottleDraft ?? recorded;
+    const level = Math.min(remaining ?? 0, bottleCapacityMl) / bottleCapacityMl;
+    const fill = `${level * 100}%`;
+    const amount = remaining === null ? "—" : ml.format(remaining);
+    let note = "Ước tính từ mức đã ghi và lượng bơm đã xác nhận.";
+    if (bottleDraft !== null) {
+      note = pumpActive ? "Chờ lượt bơm kết thúc để lưu mức mới." : "Mức đang chỉnh chưa được lưu.";
+    } else if (!water) {
+      note = "Chưa đọc được lượng dung dịch.";
+    } else if (remaining === null) {
+      note = "Kéo thanh để ghi mức dung dịch thực tế.";
+    } else if (remaining > bottleCapacityMl) {
+      note = "Số ghi trong sổ bình vượt dung tích chai 500 mL.";
+    } else if (!water.calibration) {
+      note = "Mức đã ghi. Hiệu chuẩn bơm để hệ thống tự trừ sau mỗi lượt.";
+    } else if (water.needs_reconciliation) {
+      note = "Có lượt chưa rõ lượng bơm. Kiểm tra mức dung dịch thực tế.";
+    }
+    if (bottleAmount.textContent !== amount) bottleAmount.textContent = amount;
+    if (bottleNote.textContent !== note) bottleNote.textContent = note;
+    if (bottle.style.getPropertyValue("--spray-bottle-fill") !== fill) {
+      bottle.style.setProperty("--spray-bottle-fill", fill);
+    }
+    bottle.toggleAttribute("data-has-liquid", level > 0);
+    if (bottleSlider) {
+      bottleSlider.value = String(Math.round(level * bottleCapacityMl));
+      bottleSlider.setAttribute("aria-valuetext", bottleSlider.value + " mL");
+      bottleSlider.disabled = !water || busy || pumpActive;
+      bottleSave.disabled = bottleSlider.disabled || bottleDraft === null;
+      bottleCancel.hidden = bottleDraft === null;
+      bottleCancel.disabled = busy;
+      bottle.toggleAttribute("data-editing", bottleDraft !== null);
+    }
+  }
+
   function renderPumps() {
+    const pumpActive = hasActivePump(latest);
     for (const panel of panels) {
       const mode = panel.dataset.pump;
       const rows = latest?.[mode] ?? [];
       const active = rows.find(row => activeStates.has(row.state));
-      const any = latest && [...latest.irrigation, ...latest.spray].some(row => activeStates.has(row.state));
       panel.querySelector("[data-controller]").textContent = latest?.online
         ? "Bộ bơm đã kết nối" : latest?.seen_at != null
           ? `Ngoại tuyến · Lần cuối ${date(latest.seen_at)}`
@@ -168,7 +219,7 @@
         panel.querySelector("[data-spray-guard]").textContent = latest?.spray_demo_available === false
           ? `${reading} Máy chủ chưa mở phun nước thử.` : reading;
       }
-      panel.querySelector("[type=submit]").disabled = busy || !latest?.online || any || blocked;
+      panel.querySelector("[type=submit]").disabled = busy || !latest?.online || pumpActive || blocked;
       panel.querySelector("[data-stop]").disabled = busy || (latest !== null && !active);
       const list = document.querySelector(`[data-history="${mode}"]`);
       list.replaceChildren(...(rows.length ? rows : [null]).map(row => {
@@ -191,41 +242,73 @@
     }
     document.querySelector("[data-water-summary]").textContent =
       latest ? waterSummary(latest.water) : "Chưa đọc được số liệu bình nước.";
+    if (bottle) renderSprayBottle(latest?.water, pumpActive);
     const raw = state.data?.devices?.[0]?.soil_raw;
     document.querySelector("[data-soil]").textContent = raw == null
       ? "Chưa có số đo đất." : `Đất ${raw} ADC · Giá trị cảm biến thô`;
   }
 
   async function saveWater(form) {
+    const resource = form.dataset.water;
+    const adjusting = resource === "level";
+    if (adjusting && (bottleDraft === null || !latest || busy || hasActivePump(latest))) return;
     const data = new FormData(form);
-    const calibration = form.dataset.water === "calibration";
-    const body = calibration
-      ? { mode: data.get("mode"), standard_ms: Number(data.get("seconds")) * 1000,
-          samples_ml: data.getAll("sample").map(Number), linear: data.has("linear") }
-      : { initial_ml: Number(data.get("initial")), low_ml: Number(data.get("low")), shared: data.has("shared") };
+    let body;
+    if (resource === "calibration") {
+      body = { mode: data.get("mode"), standard_ms: Number(data.get("seconds")) * 1000,
+        samples_ml: data.getAll("sample").map(Number), linear: data.has("linear") };
+    } else if (adjusting) {
+      body = { remaining_ml: bottleDraft };
+    } else {
+      body = { initial_ml: Number(data.get("initial")), low_ml: Number(data.get("low")), shared: data.has("shared") };
+    }
     const payload = JSON.stringify(body);
     if (waterRequests.get(form)?.payload !== payload) {
       waterRequests.set(form, { payload, id: crypto.randomUUID() });
     }
     const button = form.querySelector("[type=submit]");
     button.disabled = true;
+    if (adjusting) {
+      busy = true;
+      renderPumps();
+    }
     try {
-      const water = await api("/api/pumps/water/" + form.dataset.water, {
+      const water = await api("/api/pumps/water/" + resource, {
         method: "POST", body: { ...body, request_id: waterRequests.get(form).id },
         signal: AbortSignal.timeout(7000),
       });
       if (latest) latest = { ...latest, water };
       waterRequests.delete(form);
-      form.reset();
-      toast(calibration ? "Đã lưu hiệu chuẩn." : "Đã ghi lần châm nước.");
+      if (adjusting) {
+        bottleDraft = null;
+        toast("Đã lưu mức dung dịch.");
+      } else {
+        form.reset();
+        toast(resource === "calibration" ? "Đã lưu hiệu chuẩn." : "Đã ghi lần châm nước.");
+      }
       renderPumps();
     } catch (error) {
       toast(error.message, true);
     } finally {
-      button.disabled = false;
+      if (adjusting) {
+        busy = false;
+        renderPumps();
+      } else {
+        button.disabled = false;
+      }
       refreshPumps();
     }
   }
+
+  bottleSlider?.addEventListener("input", () => {
+    bottleDraft = bottleSlider.valueAsNumber;
+    renderSprayBottle(latest?.water, hasActivePump(latest));
+  });
+
+  bottleCancel?.addEventListener("click", () => {
+    bottleDraft = null;
+    renderSprayBottle(latest?.water, hasActivePump(latest));
+  });
 
   for (const form of waterForms) form.addEventListener("submit", event => {
     event.preventDefault();
@@ -246,12 +329,36 @@
     }
   }
 
+  function confirmSprayArea() {
+    const dialog = document.querySelector("#spray-confirm-dialog");
+    if (!dialog || dialog.open) return Promise.resolve(false);
+    const form = dialog.querySelector("form");
+    const checkbox = form.elements.safeArea;
+    const confirmButton = form.querySelector('[value="confirm"]');
+    form.reset();
+    dialog.returnValue = "";
+    confirmButton.disabled = true;
+    checkbox.onchange = () => { confirmButton.disabled = !checkbox.checked; };
+    return new Promise(resolve => {
+      dialog.addEventListener("close", () => {
+        resolve(dialog.returnValue === "confirm" && checkbox.checked);
+      }, { once: true });
+      dialog.showModal();
+    });
+  }
+
   async function control(panel, actionName) {
     if (busy) return;
     const form = panel.querySelector("form");
     const sprayStart = actionName === "start" && panel.dataset.pump === "spray";
     const seconds = form.elements.seconds.valueAsNumber;
-    if (sprayStart && !window.confirm(`Đã kiểm tra khu vực và dùng nước sạch? Bật bơm phun tối đa ${seconds} giây.`)) return;
+    if (sprayStart) {
+      if (!await confirmSprayArea()) return;
+      if (busy || !latest?.online || hasActivePump(latest)) {
+        toast("Bộ bơm đang bận hoặc ngoại tuyến. Chưa gửi lệnh phun.", true);
+        return;
+      }
+    }
     busy = true;
     renderPumps();
     try {

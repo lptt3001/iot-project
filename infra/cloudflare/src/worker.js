@@ -359,7 +359,7 @@ async function handle(request, env, ctx) {
     }
     return json(await saveIrrigation(env.DB,body,rejectRequest));
   }
-  const waterRoute = /^\/api\/pumps\/water(?:\/(calibration|refill))?$/.exec(pathname);
+  const waterRoute = /^\/api\/pumps\/water(?:\/(calibration|refill|level))?$/.exec(pathname);
   if (waterRoute) {
     const account = await requireDashboardSession(request, env);
     const method = waterRoute[1] ? "POST" : "GET";

@@ -33,6 +33,12 @@ Mở <http://localhost:8791/login>. Tài khoản demo là `garden`, mật khẩu
 2. Chỉ cắm USB của bo bơm, dùng cáp truyền dữ liệu rồi chạy `pwsh -File scripts/flash_pump_firmware.ps1` từ thư mục gốc. Lệnh tự chọn cổng khi chỉ thấy một cổng USB. Dùng `-Port COMx` nếu có nhiều bo đang cắm. Firmware dùng Wi-Fi, địa chỉ Worker và token đã lưu trong `pump_config.h`.
 3. Mở **Tưới tiêu** trên web. Khi thấy **Bộ bơm đã kết nối**, bấm **Bật bơm** hoặc **Tắt bơm**. Serial Monitor ở 115200 baud ghi riêng dòng `PUMP /pumps/poll: HTTP (200)` để nhận biết tín hiệu của bộ bơm.
 
+## ESP32-CAM dùng một file tổng
+
+Mở [sketch tổng v4](../firmware/PTIT_Garden_ESP32CAM_Tong/PTIT_Garden_ESP32CAM_Tong.ino) trong Arduino IDE và chọn **AI Thinker ESP32-CAM**. Cài ArduinoJson 7, DHT sensor library và Adafruit Unified Sensor. Điền tên và mật khẩu Wi-Fi, token trạm và token bộ bơm trong bản sao riêng. Địa chỉ Worker và mã trạm có thể sửa theo hệ thống của nhóm.
+
+Sketch dùng GPIO4 cho relay và đọc mưa tại GPIO14 với mức `1` khi khô, `0` khi ướt. GPIO4 cũng điều khiển đèn flash trên bo. Sau khi nạp, mở Serial Monitor ở 115200 baud và tìm dòng `PTIT CAM + PUMP v4`. Firmware ưu tiên giao và xác nhận lệnh bơm trước khi tạm ngắt Wi-Fi để đọc cảm biến đất trên GPIO2.
+
 ## Chạy đúng firmware trên Wokwi
 
 Cài ESP32 Arduino core và ArduinoJson 7, chạy `scripts/build_pump_firmware.ps1 -Wokwi`. Mở thư mục `firmware/ptit_pump_controller` trong Wokwi for VS Code. Sơ đồ và cấu hình có sẵn trong `diagram.json` và `wokwi.toml`.

@@ -87,6 +87,50 @@ String _waterSummary(Json water) {
   ].join('\n');
 }
 
+Future<bool?> _confirmSafeSpray(
+  BuildContext context, {
+  required String action,
+}) {
+  var safe = false;
+  return showDialog<bool>(
+    context: context,
+    builder: (dialog) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        scrollable: true,
+        title: const Text('Xác nhận khu vực phun an toàn'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Kiểm tra bình nước sạch và đưa người, vật nuôi ra khỏi vùng phun.',
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text(
+                'Tôi đã kiểm tra và xác nhận khu vực phun an toàn.',
+              ),
+              value: safe,
+              onChanged: (value) => setState(() => safe = value == true),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: safe ? () => Navigator.pop(dialog, true) : null,
+            child: Text(action),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class ErrorPanel extends StatelessWidget {
   const ErrorPanel({super.key, required this.message, required this.retry});
   final String message;
@@ -497,32 +541,30 @@ class _AlertDetailState extends State<AlertDetail> {
     return alert;
   }
 
-  Future<void> _decide(String decision, int seconds) async {
+  Future<void> _decide(String decision) async {
     if (_busy) return;
     setState(() => _busy = true);
     final approve = decision == 'approve';
     try {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(approve ? 'Chấp nhận phun thử?' : 'Từ chối phun?'),
-          content: Text(
-            approve
-                ? 'Xác nhận khu vực đã được kiểm tra và bình chứa nước sạch. Bơm sẽ phun thử $seconds giây.'
-                : 'Quyết định sẽ được lưu vào cảnh báo này.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog, false),
-              child: const Text('Hủy'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialog, true),
-              child: Text(approve ? 'Xác nhận phun nước' : 'Xác nhận từ chối'),
-            ),
-          ],
-        ),
-      );
+      final confirmed = approve
+          ? await _confirmSafeSpray(context, action: 'Duyệt phun')
+          : await showDialog<bool>(
+              context: context,
+              builder: (dialog) => AlertDialog(
+                title: const Text('Từ chối phun?'),
+                content: const Text('Quyết định sẽ được lưu vào cảnh báo này.'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialog, false),
+                    child: const Text('Hủy'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(dialog, true),
+                    child: const Text('Xác nhận từ chối'),
+                  ),
+                ],
+              ),
+            );
       if (!mounted || confirmed != true) return;
       await widget.api.json(
         'POST',
@@ -561,7 +603,6 @@ class _AlertDetailState extends State<AlertDetail> {
         final alert = snapshot.requireData;
         final spray = object(alert['spray']);
         final decision = spray['decision'];
-        final seconds = (spray['seconds'] as int?) ?? 5;
         final canDecide = spray['can_manage'] == true && decision == null;
         final eligible = spray['eligible'] == 1;
         final guard = object(spray['spray_guard']);
@@ -578,7 +619,7 @@ class _AlertDetailState extends State<AlertDetail> {
           _handledInitial = true;
           if (canDecide && (selected == 'reject' || canApprove)) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) unawaited(_decide(selected, seconds));
+              if (mounted) unawaited(_decide(selected));
             });
           }
         }
@@ -637,13 +678,11 @@ class _AlertDetailState extends State<AlertDetail> {
                     FilledButton(
                       onPressed: _busy || !canApprove
                           ? null
-                          : () => _decide('approve', seconds),
+                          : () => _decide('approve'),
                       child: const Text('Chấp nhận phun'),
                     ),
                     OutlinedButton(
-                      onPressed: _busy
-                          ? null
-                          : () => _decide('reject', seconds),
+                      onPressed: _busy ? null : () => _decide('reject'),
                       child: const Text('Từ chối phun'),
                     ),
                   ],
@@ -822,22 +861,9 @@ class _PumpScreenState extends State<PumpScreen> {
       }
       if (widget.spray) {
         _confirming = true;
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (dialog) => AlertDialog(
-            title: const Text('Xác nhận phun thử'),
-            content: Text('Bật phun nước thử trong $seconds giây?'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialog, false),
-                child: const Text('Hủy'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialog, true),
-                child: const Text('Phun thử'),
-              ),
-            ],
-          ),
+        final confirmed = await _confirmSafeSpray(
+          context,
+          action: 'Bật bơm phun',
         );
         _confirming = false;
         if (!mounted || confirmed != true) return;

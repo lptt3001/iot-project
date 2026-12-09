@@ -57,21 +57,31 @@ export async function writeWater(db, resource, body, account, fail) {
       throw fail(409, "Mã yêu cầu đã được dùng với số đo hiệu chuẩn khác.");
     }
   } else {
-    const { initial_ml: initial, low_ml: low, shared } = body;
-    if (!boundedInt(initial, 1, 1000000) || !boundedInt(low, 0, initial - 1) || typeof shared !== "boolean") {
+    const adjusting = resource === "level";
+    const initial = adjusting ? body.remaining_ml : body.initial_ml;
+    const { low_ml: low, shared } = body;
+    if (adjusting) {
+      if (!boundedInt(initial, 0, 500)) throw fail(422, "Chọn mức dung dịch từ 0 đến 500 mL.");
+    } else if (!boundedInt(initial, 1, 1000000) || !boundedInt(low, 0, initial - 1) || typeof shared !== "boolean") {
       throw fail(422, "Nhập lượng nước và ngưỡng nhắc thấp hơn lượng nước vừa châm.");
     }
+
+    const preferences = adjusting
+      ? `coalesce((SELECT low_ml FROM pump_refills ORDER BY rowid DESC LIMIT 1),0),
+         coalesce((SELECT shared FROM pump_refills ORDER BY rowid DESC LIMIT 1),0)`
+      : "?,?";
     const [, , existing] = await db.batch([
       expirePumps(db, now),
       db.prepare(`INSERT INTO pump_refills (id,initial_ml,low_ml,shared,created_at,created_by)
-        SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM pump_runs WHERE state IN ${ACTIVE_PUMP_STATES})
-        ON CONFLICT(id) DO NOTHING`).bind(id, initial, low, +shared, now, account.username),
+        SELECT ?,?,${preferences},?,?
+        WHERE NOT EXISTS(SELECT 1 FROM pump_runs WHERE state IN ${ACTIVE_PUMP_STATES})
+        ON CONFLICT(id) DO NOTHING`).bind(id, initial, ...(adjusting ? [] : [low, +shared]), now, account.username),
       db.prepare("SELECT initial_ml,low_ml,shared FROM pump_refills WHERE id=?").bind(id),
     ]);
     const saved = existing.results[0];
-    if (!saved) throw fail(409, "Hãy chờ lượt bơm kết thúc trước khi ghi lần châm mới.");
-    if (saved.initial_ml !== initial || saved.low_ml !== low || saved.shared !== +shared) {
-      throw fail(409, "Mã yêu cầu đã được dùng cho lần châm khác.");
+    if (!saved) throw fail(409, "Hãy chờ lượt bơm kết thúc trước khi cập nhật mức bình.");
+    if (saved.initial_ml !== initial || (!adjusting && (saved.low_ml !== low || saved.shared !== +shared))) {
+      throw fail(409, "Mã yêu cầu đã được dùng cho mức bình khác.");
     }
   }
   return readWater(db);
