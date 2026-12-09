@@ -277,19 +277,32 @@ inline int nextCapture(String& id) {
   return validUuid(id) ? 200 : HTTPC_ERROR_ENCODING;
 }
 
-inline int getLed(uint32_t& revision, bool& on) {
+struct LedSchedule {
+  int on = -1;
+  int off = -1;
+};
+
+inline int getLed(uint32_t& revision, bool& on, LedSchedule& schedule) {
   CameraResponse reply;
-  const int status = send("GET", "/led", nullptr, nullptr, 0, &reply);
+  const int status = send("GET", "/led?schedule=1", nullptr, nullptr, 0, &reply);
   if (status != 200) return status;
-  unsigned long parsedRevision = 0;
-  unsigned int parsedOn = 0;
-  int consumed = 0;
-  if (sscanf(reply.c_str(), "{\"revision\":%lu,\"on\":%u}%n", &parsedRevision, &parsedOn, &consumed) != 2 ||
-      consumed != static_cast<int>(reply.length()) || parsedRevision > 2147483647UL || parsedOn > 1) {
+  JsonDocument data;
+  if (deserializeJson(data, reply.c_str()) || !data["revision"].is<uint32_t>() || !data["on"].is<int>()) {
     return HTTPC_ERROR_ENCODING;
   }
-  revision = static_cast<uint32_t>(parsedRevision);
+  const uint32_t parsedRevision = data["revision"];
+  const int parsedOn = data["on"];
+  if (parsedRevision > 2147483647UL || (parsedOn != 0 && parsedOn != 1)) {
+    return HTTPC_ERROR_ENCODING;
+  }
+  revision = parsedRevision;
   on = parsedOn == 1;
+  schedule = LedSchedule{};
+  const int onMinute = data["schedule"]["on_min"] | -1;
+  const int offMinute = data["schedule"]["off_min"] | -1;
+  if (onMinute >= 0 && onMinute < 1440 && offMinute >= 0 && offMinute < 1440 && onMinute != offMinute) {
+    schedule = {onMinute, offMinute};
+  }
   return 200;
 }
 
@@ -373,14 +386,39 @@ ManualCapture manual;
 uint32_t cameraPollDueAt = 0;
 uint32_t ledPollDueAt = 0, ledConfirmDueAt = 0, ledRevision = 0;
 bool ledApplied = false, ledOn = false;
+cloud::LedSchedule ledSchedule;
+int64_t ledCheckedMinute = -1;
+uint32_t lastLedResponse = 0;
+
+void applyOfflineLedSchedule(time_t now, bool wifi) {
+  if (now < MIN_VALID_TIME || ledSchedule.on < 0 || ledCheckedMinute < 0 ||
+      (wifi && millis() - lastLedResponse < 15000)) return;
+  const int64_t minute = now / 60;
+  if (minute <= ledCheckedMinute) {
+    ledCheckedMinute = minute;
+    return;
+  }
+  const int localMinute = static_cast<int>((minute + 420) % 1440);
+  const int sinceOn = (localMinute - ledSchedule.on + 1440) % 1440;
+  const int sinceOff = (localMinute - ledSchedule.off + 1440) % 1440;
+  const int64_t edge = minute - min(sinceOn, sinceOff);
+  if (edge > ledCheckedMinute) {
+    ledOn = sinceOn < sinceOff;
+    digitalWrite(REMOTE_LED_PIN, ledOn == REMOTE_LED_ACTIVE_HIGH ? HIGH : LOW);
+    Serial.printf("LED IO12 %s (offline schedule)\n", ledOn ? "ON" : "OFF");
+  }
+  ledCheckedMinute = minute;
+}
 
 void pollRemoteLed() {
   if (static_cast<int32_t>(millis() - ledPollDueAt) < 0) return;
   uint32_t revision;
   bool on;
-  const int status = cloud::getLed(revision, on);
+  const int status = cloud::getLed(revision, on, ledSchedule);
   ledPollDueAt = millis() + (status == 200 ? 5000 : 15000);
   if (status != 200) return;
+  lastLedResponse = millis();
+  ledCheckedMinute = time(nullptr) / 60;
   const bool changed = !ledApplied || revision != ledRevision || on != ledOn;
   digitalWrite(REMOTE_LED_PIN, on == REMOTE_LED_ACTIVE_HIGH ? HIGH : LOW);
   ledApplied = true;
@@ -841,7 +879,7 @@ void begin() {
     return;
   }
   enabled = true;
-  Serial.println("PTIT CAM + PUMP v4: relay GPIO4, rain 1=dry 0=wet");
+  Serial.println("PTIT CAM + PUMP v5: relay GPIO4, rain 1=dry 0=wet, LED schedule");
 }
 
 const char* stateName(State state) {
@@ -997,6 +1035,7 @@ void loop() {
   bool ready = wifi && now >= MIN_VALID_TIME;
   if (ready) pump::poll();
   else pump::connectionLost("POLL_FAILED");
+  applyOfflineLedSchedule(now, wifi);
 
   portENTER_CRITICAL(&trapLock);
   bool photoDue = capturePending;

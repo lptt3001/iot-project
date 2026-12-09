@@ -6,6 +6,8 @@ import test from "node:test";
 import worker from "../infra/cloudflare/src/worker.js";
 import { deliverMobileAlerts } from "../infra/cloudflare/src/mobile-push.js";
 import { runAutomaticSpray } from "../infra/cloudflare/src/spray-policy.js";
+import { runSchedules } from "../infra/cloudflare/src/device-schedules.js";
+import { ledCommand } from "../infra/cloudflare/src/led-control.js";
 
 function fixture(t) {
   const db = new DatabaseSync(":memory:");
@@ -13,7 +15,7 @@ function fixture(t) {
   db.exec("PRAGMA foreign_keys=ON");
   for (const file of [
     "schema", "alerts", "auth", "register", "plant-health", "pwa", "mobile-push", "spray-policy",
-    "pump-water-safety", "rain-do-active-low", "rain-check-on-spray", "camera-requests", "automation", "telegram", "telegram-pairing",
+    "pump-water-safety", "rain-do-active-low", "rain-check-on-spray", "led", "device-schedules", "camera-requests", "automation", "telegram", "telegram-pairing",
     "station-startups", "telegram-recipients",
   ]) {
     db.exec(readFileSync(new URL(`../infra/cloudflare/${file}.sql`, import.meta.url), "utf8"));
@@ -392,7 +394,9 @@ test("Manual bottle levels accept 0–500 mL, keep tank settings and set the bas
   assert.equal(first.refill.shared, 0);
 
   await f.refill({ initial_ml: 440, low_ml: 80, shared: true });
-  await f.calibrate({ standard_ms: 10000, samples_ml: [100, 100, 100] });
+  const calibration = await f.calibrate({ standard_ms: 10000, samples_ml: [100] });
+  assert.equal(calibration.status, 200);
+  assert.equal((await calibration.json()).calibration.average_ml, 100);
   await f.sample(1);
   assert.equal((await f.start("spray", 10)).status, 200);
   assert.equal((await level(0)).status, 409);
@@ -417,6 +421,109 @@ test("Manual bottle levels accept 0–500 mL, keep tank settings and set the bas
   const data = await f.pumps();
   assert.equal(data.water.remaining_ml, 400);
   assert.equal(data.spray.find(item => item.id === run.id).water_ml, 100);
+});
+
+test("Daily LED scheduling handles midnight, manual overrides and firmware compatibility", async t => {
+  const f = await pumpFixture(t);
+  const before = Date.UTC(2026, 11, 9, 16, 58); // 23:58 Vietnam
+  f.advance(before - Date.now());
+  const saved = await f.api("/api/schedules/led", { enabled: true, on: "23:59", off: "00:01" }, "PUT");
+  assert.equal(saved.status, 200);
+  const { led } = await saved.json();
+  assert.equal(led.next_at, before + 60000);
+  await runSchedules(f.env);
+  assert.equal(f.db.prepare("SELECT desired_on FROM led_control").get().desired_on, 0);
+  f.advance(60000);
+  await runSchedules(f.env);
+  const on = f.db.prepare("SELECT desired_on,revision FROM led_control").get();
+  assert.equal(on.desired_on, 1);
+  await runSchedules(f.env);
+  assert.equal(f.db.prepare("SELECT revision FROM led_control").get().revision, on.revision);
+  assert.deepEqual(await ledCommand(f.env.DB), { revision: on.revision, on: 1 });
+  assert.deepEqual((await ledCommand(f.env.DB, true)).schedule, { on_min: 1439, off_min: 1 });
+  await f.api("/api/led", { on: false, revision: on.revision }, "PUT");
+  f.advance(60000);
+  await runSchedules(f.env);
+  assert.equal(f.db.prepare("SELECT desired_on FROM led_control").get().desired_on, 0);
+  f.advance(60000);
+  await runSchedules(f.env);
+  assert.equal(f.db.prepare("SELECT desired_on FROM led_control").get().desired_on, 0);
+});
+
+test("One-time spray checks weather at execution and dispatch without repeating a run", async t => {
+  const f = await pumpFixture(t);
+  const next = () => Math.floor(Date.now() / 60000) * 60000 + 60000;
+  const create = (at, confirmed = true) => f.api("/api/schedules/spray", {
+    run_at_local: new Date(at + 7 * 3600000).toISOString().slice(0, 16), seconds: 10, confirmed,
+  }, "PUT");
+  let at = next();
+  assert.equal((await create(at, false)).status, 422);
+  assert.equal((await create(at)).status, 200);
+  assert.equal((await create(at)).status, 409);
+  f.advance(at - Date.now());
+  await f.poll({ state: "idle" });
+  await f.sample(0);
+  await runSchedules(f.env);
+  const status = async () => (await (await f.api("/api/schedules")).json()).spray;
+  assert.equal((await status()).reason_code, "RAIN_WET");
+
+  at = next();
+  assert.equal((await create(at)).status, 200);
+  f.advance(at - Date.now());
+  await f.poll({ state: "idle" });
+  await f.sample(1);
+  await Promise.all([runSchedules(f.env), runSchedules(f.env)]);
+  const queued = await status();
+  assert.equal(queued.pump_state, "queued");
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM pump_runs").get().n, 1);
+  f.advance(1000);
+  await f.sample(undefined);
+  assert.deepEqual(await f.poll({ state: "idle" }), { action: "idle" });
+  assert.equal((await status()).pump_reason, "RAIN_UNKNOWN");
+
+  at = next();
+  assert.equal((await create(at)).status, 200);
+  f.advance(at - Date.now() + 60000);
+  await runSchedules(f.env);
+  assert.equal((await status()).reason_code, "SCHEDULE_MISSED");
+
+  at = next();
+  assert.equal((await create(at)).status, 200);
+  f.advance(at - Date.now());
+  await f.poll({ state: "idle" });
+  await f.sample(1);
+  await runSchedules(f.env);
+  const { id } = await f.poll({ state: "idle" });
+  assert.equal(id, (await status()).id);
+  await f.poll({ state: "completed", id, actual_on_ms: 10000 });
+  assert.equal((await status()).pump_state, "completed");
+  await runSchedules(f.env);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM pump_runs").get().n, 2);
+});
+
+test("Spray calendar shows only the Vietnam month, real spray usage and increased levels", async t => {
+  const f = await pumpFixture(t);
+  const midnight = Date.UTC(2026, 10, 30, 17);
+  f.advance(midnight - Date.now() - 5000);
+  await f.refill({ initial_ml: 200 });
+  await f.calibrate({ standard_ms: 10000, samples_ml: [100] });
+  f.advance(6000);
+  await f.poll({ state: "idle" });
+  await f.sample(1);
+  assert.equal((await f.start("spray", 10)).status, 200);
+  const { id } = await f.poll({ state: "idle" });
+  f.advance(10000);
+  await f.poll({ state: "completed", id, actual_on_ms: 10000 });
+  await f.api("/api/pumps/water/level", { request_id: crypto.randomUUID(), remaining_ml: 300 });
+  f.advance(1000);
+  await f.api("/api/pumps/water/level", { request_id: crypto.randomUUID(), remaining_ml: 250 });
+  assert.equal((await f.api("/api/spray/calendar?month=2027-13")).status, 422);
+  const last = await (await f.api("/api/spray/calendar?month=2026-11")).json();
+  assert.deepEqual(last.events.map(row => [row.kind, row.added_ml]), [["refill", 200]]);
+  const december = await (await f.api("/api/spray/calendar?month=2026-12")).json();
+  assert.deepEqual(december.events.map(row => [row.kind, row.ml, row.added_ml]), [
+    ["spray", 100, undefined], ["refill", 300, 200],
+  ]);
 });
 
 test("Android account permissions, FCM test, alert delivery and detail", async t => {

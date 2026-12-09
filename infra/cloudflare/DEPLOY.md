@@ -16,6 +16,10 @@ Quản trị viên nhập hai mốc ADC đo tại chỗ, đặt ngưỡng bật 
 
 Các chức năng bản mẫu gồm tưới theo thời lượng do admin đặt, phun nước thử có xác nhận, dừng và xem lịch sử riêng. Mục Tưới tiêu hiển thị ADC đất của trạm. Mục Phun dẫn đến danh sách cảnh báo để người vận hành kiểm tra trước khi ra lệnh. Hai chức năng dùng API/đăng nhập hiện tại và các bảng bổ sung trong D1. Worker gửi tin thử ngay, xử lý cảnh báo cảm biến và ảnh khi có dữ liệu mới, và gửi lại theo cron hiện có nếu cần.
 
+### Hẹn giờ đèn và phun
+
+Sau các schema bơm và đèn, áp dụng `device-schedules.sql` trước khi triển khai Worker với cron mỗi phút. Web hiển thị theo giờ Việt Nam. Có một lịch đèn hằng ngày và một lịch phun đang chờ. Lịch phun chỉ tạo một lượt nếu trạm trực tuyến, bơm rảnh và có mẫu khô còn hiệu lực. Lịch quá phút hẹn bị bỏ qua. Firmware tổng v5 nhận thêm giờ đèn qua `/led?schedule=1` và dùng lịch đã tải khi mất mạng trong cùng phiên cấp nguồn.
+
 ### Chặn phun theo mưa và theo dõi bình nước
 
 Đợi bơm kết thúc lượt đang hoạt động. Trên cả DB mới và DB đã triển khai, chạy `spray-policy.sql` và các schema PWA/FCM trước, rồi áp dụng **một lần** `wrangler d1 execute ptit-garden --remote --file=pump-water-safety.sql` trước khi deploy Worker. Nếu cần kiểm tra DB đã cập nhật, chạy `PRAGMA table_info(pump_runs)` và kiểm tra cột `device_reported_at`. Dữ liệu thời gian relay của các lượt cũ để trống.
@@ -26,7 +30,7 @@ Sau `pump-water-safety.sql`, áp dụng lần lượt `rain-do-active-low.sql` v
 | --- | --- |
 | `GET /api/pumps`, `GET /api/alerts/{id}/spray` | `spray_guard` mô tả mẫu mưa; kết quả lượt có thời điểm giao/chạy/yêu cầu dừng, kết quả thiết bị và `actual_on_ms` nếu đã đo. |
 | `GET /api/pumps/water` | Mốc châm, hiệu chuẩn phun, lượng nước ước tính và số lượt chuẩn còn lại. Nếu có lượt chưa xác nhận hoặc thiếu phép đo, số dư từ các lượt đã biết cần đối chiếu. |
-| `POST /api/pumps/water/calibration` | Admin gửi `request_id` UUID, `mode`, `standard_ms`, `samples_ml` (ít nhất ba số đo), `linear`. Chỉ bật quy đổi tuyến tính sau khi đo kiểm. |
+| `POST /api/pumps/water/calibration` | Admin gửi `request_id` UUID, `mode`, `standard_ms`, `samples_ml` (một hoặc nhiều số đo), `linear`. Chỉ bật quy đổi tuyến tính sau khi đo kiểm. |
 | `POST /api/pumps/water/refill` | Admin gửi `request_id` UUID, `initial_ml`, `low_ml`, `shared`. Chờ bơm ngừng trước khi ghi lần châm. Dùng cùng UUID khi gửi lại thao tác. |
 | `POST /api/pumps/water/level` | Admin gửi `request_id` UUID và `remaining_ml` nguyên từ 0 đến 500. Mức mới là mốc tính cho lượt bơm tiếp theo, giữ ngưỡng nhắc và cài đặt dùng chung của bình. |
 

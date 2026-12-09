@@ -26,6 +26,7 @@ function enforceSprayGuard(db, now, enabled) {
       AND CASE WHEN mode='spray' THEN (
         ?=0 OR NOT (${MANUAL_RAIN_OK}) OR (${NO_RAIN_READING} AND EXISTS(
           SELECT 1 FROM spray_decisions WHERE run_id=pump_runs.id
+          UNION ALL SELECT 1 FROM spray_schedules WHERE id=pump_runs.id
         ))
       ) ELSE 0 END`)
     .bind(now, now, now, +enabled);

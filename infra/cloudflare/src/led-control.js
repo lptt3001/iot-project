@@ -28,7 +28,13 @@ export async function setLed(db, body) {
 }
 
 // Numeric on/off and stable field order keep the firmware response small and easy to validate.
-export async function ledCommand(db) {
+export async function ledCommand(db, includeSchedule = false) {
+  if (includeSchedule) {
+    const row = await db.prepare(`SELECT c.revision,c.desired_on,s.on_min,s.off_min
+      FROM led_control c LEFT JOIN led_schedule s ON s.id=1 AND s.enabled=1 WHERE c.id=1`).first();
+    return { revision: row.revision, on: row.desired_on, schedule: row.on_min === null
+      ? null : { on_min: row.on_min, off_min: row.off_min } };
+  }
   const row = await db.prepare('SELECT revision, desired_on FROM led_control WHERE id = 1').first();
   return { revision: row.revision, on: row.desired_on };
 }

@@ -15,6 +15,8 @@ import {
   TELEGRAM_RETRY_CRON, pruneTelegramAlerts,
 } from "./telegram-alerts.js";
 import { LedControlError, ledStatus, setLed, ledCommand, confirmLed } from "./led-control.js";
+import { readSchedules, writeSchedule, runSchedules, SCHEDULE_CRON } from "./device-schedules.js";
+import { sprayCalendar } from "./spray-calendar.js";
 import { setImageTrashed, cameraImageInsert, uploadedImageInsert } from "./image-library.js";
 import { StationStartupError, recordStationStartup, pruneStationStartups } from "./station-startups.js";
 import { readIrrigation, saveIrrigation, reconcileIrrigation, noteIrrigationTelemetry } from "./irrigation.js";
@@ -359,6 +361,20 @@ async function handle(request, env, ctx) {
     }
     return json(await saveIrrigation(env.DB,body,rejectRequest));
   }
+  if (pathname === "/api/spray/calendar") {
+    await requireDashboardSession(request, env);
+    if (request.method !== "GET") throw new RequestError(405, "Phương thức không được hỗ trợ.");
+    return json(await sprayCalendar(env.DB, url.searchParams.get("month"), rejectRequest));
+  }
+  const schedules = /^\/api\/schedules(?:\/(led|spray))?$/.exec(pathname);
+  if (schedules) {
+    const account = await requireDashboardSession(request, env);
+    if (request.method === "GET" && !schedules[1]) return json(await readSchedules(env.DB));
+    if (request.method !== "PUT" || !schedules[1]) throw new RequestError(405, "Phương thức không được hỗ trợ.");
+    if (account.role !== "admin") throw new RequestError(403, "Chỉ quản trị viên được đặt lịch.");
+    verifyDashboardWrite(request, url);
+    return json(await writeSchedule(env, schedules[1], await readSmallJson(request), account, rejectRequest));
+  }
   const waterRoute = /^\/api\/pumps\/water(?:\/(calibration|refill|level))?$/.exec(pathname);
   if (waterRoute) {
     const account = await requireDashboardSession(request, env);
@@ -446,7 +462,7 @@ async function handle(request, env, ctx) {
     if (pathname === `${DEVICE_PATH}/led`) {
       if (!["GET", "POST"].includes(request.method)) throw new RequestError(405, "Method not allowed.", { Allow: "GET, POST" });
       await authenticateDevice(request, env.DEVICE_TOKEN);
-      return json(request.method === "GET" ? await ledCommand(env.DB)
+      return json(request.method === "GET" ? await ledCommand(env.DB, url.searchParams.get("schedule") === "1")
         : await confirmLed(env.DB, await readSmallJson(request)));
     }
     const imagePrefix = `${DEVICE_PATH}/images/`;
@@ -653,6 +669,10 @@ export default {
     }
   },
   async scheduled(controller, env) {
+    if (controller.cron === SCHEDULE_CRON) {
+      await runSchedules(env);
+      return;
+    }
     await scheduleMorningCapture(env.DB,controller.scheduledTime);
     if (controller.cron === TELEGRAM_RETRY_CRON) {
       await pollConnections(env).catch(error=>console.error('Telegram connection polling failed',error?.name));

@@ -14,6 +14,7 @@
     OPERATOR_STOP: "Người vận hành yêu cầu dừng", AUTOMATIC_DISABLED: "Đã tắt phun tự động",
     CROP_CHANGED: "Đã chuyển hồ sơ cây của trạm",
     DEMO_DISABLED: "Phun nước thử chưa được mở",
+    SCHEDULE_MISSED: "Đã quá giờ hẹn", PUMP_OFFLINE: "Bộ bơm ngoại tuyến", PUMP_BUSY: "Bộ bơm đang bận",
   };
   const panels = [...document.querySelectorAll("[data-pump]")];
   const waterForms = [...document.querySelectorAll("[data-water]")];
@@ -243,6 +244,12 @@
     document.querySelector("[data-water-summary]").textContent =
       latest ? waterSummary(latest.water) : "Chưa đọc được số liệu bình nước.";
     if (bottle) renderSprayBottle(latest?.water, pumpActive);
+    if (state.page === "spray" && latest) {
+      const lastRun = latest.spray.find(run => run.actual_on_ms > 0);
+      const key = (latest.water?.refill?.id ?? "") + ":" + (lastRun?.id ?? "");
+      if (lastCalendarKey !== undefined && key !== lastCalendarKey) loadSprayCalendar();
+      lastCalendarKey = key;
+    }
     const raw = state.data?.devices?.[0]?.soil_raw;
     document.querySelector("[data-soil]").textContent = raw == null
       ? "Chưa có số đo đất." : `Đất ${raw} ADC · Giá trị cảm biến thô`;
@@ -253,15 +260,9 @@
     const adjusting = resource === "level";
     if (adjusting && (bottleDraft === null || !latest || busy || hasActivePump(latest))) return;
     const data = new FormData(form);
-    let body;
-    if (resource === "calibration") {
-      body = { mode: data.get("mode"), standard_ms: Number(data.get("seconds")) * 1000,
-        samples_ml: data.getAll("sample").map(Number), linear: data.has("linear") };
-    } else if (adjusting) {
-      body = { remaining_ml: bottleDraft };
-    } else {
-      body = { initial_ml: Number(data.get("initial")), low_ml: Number(data.get("low")), shared: data.has("shared") };
-    }
+    const body = adjusting ? { remaining_ml: bottleDraft } :
+      { mode: data.get("mode"), standard_ms: Number(data.get("seconds")) * 1000,
+        samples_ml: [Number(data.get("sample"))], linear: data.has("linear") };
     const payload = JSON.stringify(body);
     if (waterRequests.get(form)?.payload !== payload) {
       waterRequests.set(form, { payload, id: crypto.randomUUID() });
@@ -284,7 +285,7 @@
         toast("Đã lưu mức dung dịch.");
       } else {
         form.reset();
-        toast(resource === "calibration" ? "Đã lưu hiệu chuẩn." : "Đã ghi lần châm nước.");
+        toast("Đã lưu hiệu chuẩn.");
       }
       renderPumps();
     } catch (error) {
@@ -314,6 +315,221 @@
     event.preventDefault();
     saveWater(form);
   });
+
+
+  const schedulePanels = [...document.querySelectorAll("[data-device-schedule]")];
+  const scheduleTime = new Intl.DateTimeFormat("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short",
+  });
+  let scheduleData;
+  let scheduleBusy = false;
+  const hhmm = minutes => [Math.floor(minutes / 60), minutes % 60]
+    .map(part => String(part).padStart(2, "0")).join(":");
+
+  function renderSchedules(fillLed = false) {
+    for (const panel of schedulePanels) {
+      const kind = panel.dataset.deviceSchedule;
+      const form = panel.querySelector("form");
+      const status = panel.querySelector(".schedule-status");
+      if (kind === "led") {
+        const led = scheduleData?.led;
+        if (!led) continue;
+        if (fillLed) {
+          form.elements.on.value = hhmm(led.on_min);
+          form.elements.off.value = hhmm(led.off_min);
+          form.elements.enabled.checked = Boolean(led.enabled);
+        }
+        status.textContent = led.enabled
+          ? `Bật ${hhmm(led.on_min)} · Tắt ${hhmm(led.off_min)} · Giờ Việt Nam`
+          : "Lịch đèn đang tắt.";
+        continue;
+      }
+      const job = scheduleData?.spray;
+      const pending = job?.status === "pending";
+      const statuses = { pending: "Đang chờ", queued: job?.pump_state ? labels[job.pump_state] : "Đã tạo lệnh",
+        skipped: "Đã bỏ qua", cancelled: "Đã hủy" };
+      const reason = reasons[job?.device_reason_code ?? job?.pump_reason ?? job?.reason_code];
+      status.textContent = job ? [
+        scheduleTime.format(job.run_at), `${job.seconds} giây`, statuses[job.status], reason,
+      ].filter(Boolean).join(" · ") : "Chưa có lịch phun.";
+      form.querySelector('[type="submit"]').disabled = scheduleBusy || pending || !form.elements.confirmed.checked;
+      panel.querySelector("[data-cancel-schedule]").hidden = !pending;
+    }
+  }
+
+  async function loadSchedules() {
+    if (scheduleBusy) return;
+    try {
+      scheduleData = await api("/api/schedules", { signal: AbortSignal.timeout(7000) });
+      renderSchedules(true);
+    } catch (error) {
+      for (const panel of schedulePanels) {
+        panel.querySelector(".schedule-status").textContent = error.message;
+      }
+    }
+  }
+
+  async function saveSchedule(kind, body) {
+    if (scheduleBusy) return;
+    scheduleBusy = true;
+    try {
+      scheduleData = await api("/api/schedules/" + kind, { method: "PUT", body, signal: AbortSignal.timeout(7000) });
+      if (kind === "spray") {
+        document.querySelector('[data-device-schedule="spray"] input[name="confirmed"]').checked = false;
+      }
+      toast(body.action === "cancel" ? "Đã hủy lịch phun." : "Đã lưu lịch.");
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      scheduleBusy = false;
+      renderSchedules(true);
+    }
+  }
+
+  for (const panel of schedulePanels) {
+    const kind = panel.dataset.deviceSchedule;
+    const form = panel.querySelector("form");
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const inputs = form.elements;
+      const body = kind === "led"
+        ? { on: inputs.on.value, off: inputs.off.value, enabled: inputs.enabled.checked }
+        : { run_at_local: inputs.at.value, seconds: inputs.seconds.valueAsNumber, confirmed: inputs.confirmed.checked };
+      saveSchedule(kind, body);
+    });
+    if (kind === "spray") {
+      form.elements.confirmed.addEventListener("change", () => renderSchedules());
+      panel.querySelector("[data-cancel-schedule]").addEventListener("click", () => {
+        if (scheduleData?.spray?.status === "pending") {
+          saveSchedule(kind, { action: "cancel", id: scheduleData.spray.id });
+        }
+      });
+    }
+  }
+
+
+  const calendar = document.querySelector("[data-spray-calendar]");
+  const vnDate = at => new Date(at + 7 * 3600000).toISOString().slice(0, 10);
+  const calendarTime = new Intl.DateTimeFormat("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  let calendarMonth = vnDate(Date.now()).slice(0, 7);
+  let calendarSelected = null;
+  let calendarRequest = 0;
+  let lastCalendarKey;
+  let calendarEvents = [];
+  const eventLabel = { refill: "Nạp dung dịch", spray: "Đã phun" };
+
+  function renderCalendar() {
+    const grid = calendar.querySelector("[data-calendar-grid]");
+    const info = calendar.querySelector("[data-calendar-detail]");
+    const [year, month] = calendarMonth.split("-").map(Number);
+    const first = new Date(calendarMonth + "-01T00:00:00Z");
+    const next = new Date(first);
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    const count = Math.round((next - first) / 86400000);
+    const spacer = (first.getUTCDay() + 6) % 7;
+    const events = new Map();
+    for (const event of calendarEvents) {
+      const day = vnDate(event.at);
+      if (!events.has(day)) events.set(day, []);
+      events.get(day).push(event);
+    }
+
+    calendar.querySelector("[data-calendar-month]").textContent = `Tháng ${month}/${year}`;
+    const cells = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"].map(day => {
+      const cell = document.createElement("span");
+      cell.className = "calendar-weekday";
+      cell.textContent = day;
+      return cell;
+    });
+    for (let index = 0; index < spacer; index++) cells.push(document.createElement("span"));
+    for (let day = 1; day <= count; day++) {
+      const key = calendarMonth + "-" + String(day).padStart(2, "0");
+      const marks = new Set((events.get(key) ?? []).map(item => item.kind));
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "calendar-day";
+      button.dataset.day = key;
+      button.setAttribute("aria-pressed", String(key === calendarSelected));
+      button.setAttribute("aria-label", [`${day}/${month}/${year}`, ...[...marks].map(kind => eventLabel[kind])].join(", "));
+      button.textContent = String(day);
+      if (key === vnDate(Date.now())) button.setAttribute("aria-current", "date");
+      const dots = document.createElement("span");
+      dots.className = "calendar-dots";
+      dots.setAttribute("aria-hidden", "true");
+      for (const kind of marks) {
+        const dot = document.createElement("i");
+        dot.className = "calendar-dot " + kind;
+        dots.append(dot);
+      }
+      button.append(dots);
+      button.addEventListener("click", () => {
+        calendarSelected = key;
+        renderCalendar();
+        grid.querySelector(`[data-day="${key}"]`).focus();
+      });
+      cells.push(button);
+    }
+    grid.replaceChildren(...cells);
+
+    const selectedEvents = events.get(calendarSelected) ?? [];
+    const heading = document.createElement("strong");
+    heading.textContent = calendarSelected ? "Ngày " + calendarSelected.slice(5).split("-").reverse().join("/") : "";
+    const list = document.createElement("ul");
+    if (!selectedEvents.length) {
+      const item = document.createElement("li");
+      item.textContent = "Không có lượt nạp hoặc phun trong ngày này.";
+      list.append(item);
+    }
+    for (const event of selectedEvents) {
+      const item = document.createElement("li");
+      const dot = document.createElement("i");
+      dot.className = "calendar-dot " + event.kind;
+      dot.setAttribute("aria-hidden", "true");
+      const amount = event.kind === "refill" ? `+${ml.format(event.added_ml)} mL · Mức mới ${ml.format(event.ml)} mL`
+        : (event.ml == null ? "Chưa rõ lượng phun" : `${ml.format(event.ml)} mL`);
+      item.append(dot, `${calendarTime.format(event.at)} · ${eventLabel[event.kind]} · ${amount}`);
+      list.append(item);
+    }
+    info.replaceChildren(heading, list);
+  }
+
+  async function loadSprayCalendar() {
+    if (!calendar) return;
+    const request = ++calendarRequest;
+    const month = calendarMonth;
+    calendar.setAttribute("aria-busy", "true");
+    try {
+      const data = await api("/api/spray/calendar?month=" + month, { signal: AbortSignal.timeout(7000) });
+      if (request !== calendarRequest) return;
+      calendarEvents = data.events;
+      if (!calendarSelected || !calendarSelected.startsWith(month + "-")) {
+        const today = vnDate(Date.now());
+        const last = calendarEvents.at(-1);
+        calendarSelected = last ? vnDate(last.at) : today.startsWith(month + "-") ? today : month + "-01";
+      }
+      renderCalendar();
+    } catch (error) {
+      if (request === calendarRequest) calendar.querySelector("[data-calendar-detail]").textContent = error.message;
+    } finally {
+      if (request === calendarRequest) calendar.removeAttribute("aria-busy");
+    }
+  }
+
+  for (const step of calendar?.querySelectorAll("[data-month-step]") ?? []) {
+    step.addEventListener("click", () => {
+      const date = new Date(calendarMonth + "-01T00:00:00Z");
+      date.setUTCMonth(date.getUTCMonth() + Number(step.dataset.monthStep));
+      const nextMonth = date.toISOString().slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(nextMonth)) return;
+      calendarMonth = nextMonth;
+      calendarSelected = calendarMonth + "-01";
+      calendarEvents = [];
+      renderCalendar();
+      loadSprayCalendar();
+    });
+  }
 
   async function refreshPumps() {
     if (document.hidden || refreshing || busy || !["irrigation", "spray"].includes(state.page)) return;
@@ -503,11 +719,20 @@
   document.addEventListener("garden-route", () => {
     if (state.page === "irrigation") loadIrrigation(true).catch(error=>toast(error.message,true));
     if (state.page === "mobile") refreshPush();
+    if (["spray", "images"].includes(state.page)) loadSchedules();
+    if (state.page === "spray") loadSprayCalendar();
     refreshPumps();
     openAlert();
   });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(error => console.warn(error.name));
   setInterval(refreshPumps, 2000);
+  setInterval(() => {
+    if (state.page === "spray" && !document.hidden &&
+        ((scheduleData?.spray?.status === "pending" && scheduleData.spray.run_at <= Date.now()) ||
+          (scheduleData?.spray?.status === "queued" && activeStates.has(scheduleData.spray.pump_state)))) {
+      loadSchedules();
+    }
+  }, 15000);
   setInterval(()=>{
     if(state.page==="irrigation"&&!document.hidden&&!irrigationBusy)
       loadIrrigation().catch(()=>{document.querySelector("#irrigation-summary").textContent="Chưa cập nhật được số đo.";});

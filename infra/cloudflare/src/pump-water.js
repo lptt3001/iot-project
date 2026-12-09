@@ -38,10 +38,10 @@ export async function writeWater(db, resource, body, account, fail) {
   if (resource === "calibration") {
     const { mode, standard_ms: ms, samples_ml: samples, linear } = body;
     if (!["spray", "irrigation"].includes(mode) || !boundedInt(ms, 1000, 30000) ||
-        !Array.isArray(samples) || samples.length < 3 || samples.length > 20 ||
+        !Array.isArray(samples) || samples.length < 1 || samples.length > 20 ||
         samples.some(value => !Number.isFinite(value) || value < 1 || value > 1000000) ||
         typeof linear !== "boolean") {
-      throw fail(422, "Nhập ít nhất 3 số đo mL và thời lượng chuẩn từ 1–30 giây.");
+      throw fail(422, "Nhập số đo mL và thời lượng chuẩn từ 1–30 giây.");
     }
     const values = JSON.stringify(samples);
     const average = samples.reduce((sum, value) => sum + value, 0) / samples.length;

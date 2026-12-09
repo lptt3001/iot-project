@@ -93,6 +93,7 @@
    <details><summary>Thời lượng (mặc định 5 giây)</summary><label>Số giây phun<input name="seconds" type="number" min="1" max="30" value="5" required></label></details>
   </form>
  </article>
+ <div class="spray-side-stack">
  <article class="card spray-bottle-panel" aria-labelledby="spray-bottle-title" data-spray-bottle>
   <div class="spray-bottle-heading">
    <h2 id="spray-bottle-title">Chai dung dịch phun</h2>
@@ -120,34 +121,52 @@
   </form>
   <p id="spray-bottle-note" class="spray-bottle-note" data-bottle-note>Đang đọc lượng dung dịch.</p>
  </article>
+ <article class="card spray-calendar" aria-labelledby="spray-calendar-title" data-spray-calendar>
+  <h2 id="spray-calendar-title">Lịch nạp và phun</h2>
+  <div class="spray-calendar-header">
+   <button class="button secondary" type="button" data-month-step="-1" aria-label="Tháng trước">‹</button>
+   <strong data-calendar-month></strong>
+   <button class="button secondary" type="button" data-month-step="1" aria-label="Tháng sau">›</button>
+  </div>
+  <div class="spray-calendar-legend">
+   <span><i class="calendar-dot refill"></i>Nạp dung dịch</span>
+   <span><i class="calendar-dot spray"></i>Đã phun</span>
+  </div>
+  <div class="spray-calendar-grid" data-calendar-grid></div>
+  <div class="spray-calendar-detail" aria-live="polite" data-calendar-detail></div>
+ </article>
+ </div>
  <article class="card pump-panel spray-water-settings">
-  <h2>Bình nước</h2>
+  <h2>Hiệu chuẩn bơm</h2>
   <p data-water-summary role="status">Đang đọc số liệu bình nước…</p>
   <details data-dashboard-admin hidden>
-   <summary>Ghi hiệu chuẩn và châm nước</summary>
-   <div class="two-columns">
+   <summary>Ghi số đo hiệu chuẩn</summary>
     <form data-water="calibration">
-     <h3>Hiệu chuẩn</h3>
      <label>Chế độ<select name="mode"><option value="spray">Phun</option><option value="irrigation">Tưới</option></select></label>
      <label>Thời lượng chuẩn (giây)<input name="seconds" type="number" min="1" max="30" value="5" required></label>
-     <label>Lượt đo 1 (mL)<input name="sample" type="number" min="1" max="1000000" step="any" required></label>
-     <label>Lượt đo 2 (mL)<input name="sample" type="number" min="1" max="1000000" step="any" required></label>
-     <label>Lượt đo 3 (mL)<input name="sample" type="number" min="1" max="1000000" step="any" required></label>
+     <label>Lượng đo được (mL)<input name="sample" type="number" min="1" max="1000000" step="any" required></label>
      <label class="check-row"><input name="linear" type="checkbox"> Đã kiểm tra lưu lượng có thể quy đổi theo thời gian.</label>
      <button class="button secondary" type="submit">Lưu hiệu chuẩn</button>
     </form>
-    <form data-water="refill">
-     <h3>Châm nước</h3>
-     <label>Lượng sau khi châm (mL)<input name="initial" type="number" min="1" max="1000000" required></label>
-     <label>Ngưỡng nhắc châm (mL)<input name="low" type="number" min="0" max="999999" required></label>
-     <label class="check-row"><input name="shared" type="checkbox"> Bình dùng chung cho tưới và phun.</label>
-     <button class="button secondary" type="submit">Ghi lần châm</button>
-    </form>
-   </div>
   </details>
  </article>
+ <article class="card schedule-panel" data-device-schedule="spray">
+  <h2>Hẹn giờ phun</h2>
+  <p class="schedule-status" role="status">Đang đọc lịch phun…</p>
+  <form data-dashboard-admin hidden>
+   <div class="form-grid">
+    <label>Ngày và giờ phun (giờ Việt Nam)<input name="at" type="datetime-local" required></label>
+    <label>Thời lượng (giây)<input name="seconds" type="number" min="1" max="30" value="5" required></label>
+   </div>
+   <label class="check-row"><input name="confirmed" type="checkbox" required> Tôi đã kiểm tra khu vực an toàn và bình chứa nước sạch.</label>
+   <div class="actions">
+    <button class="button" type="submit" disabled>Đặt lịch phun</button>
+    <button class="button secondary" type="button" data-cancel-schedule hidden>Hủy lịch phun</button>
+   </div>
+  </form>
+ </article>
+ <article class="card pump-history spray-history"><h2>Lịch sử phun</h2><ul data-history="spray"></ul></article>
  </div>
- <article class="card pump-history"><h2>Lịch sử phun</h2><ul data-history="spray"></ul></article>
 </section>
 <section id="page-mobile" class="page" hidden>
  <div class="page-heading"><div><h1>Ứng dụng &amp; thông báo</h1><p class="subtitle">Cài PTIT Garden và quản lý cảnh báo trên thiết bị này.</p></div></div>
@@ -179,6 +198,18 @@
   <figure class="ai-photo"><img alt="Ảnh đã chọn để phân tích"><svg class="ai-overlay" aria-hidden="true" hidden></svg></figure>
   <div class="actions"><button class="button" type="button" data-ai-run>Phân tích ảnh</button><button class="button secondary" type="button" data-ai-cancel hidden>Dừng</button><button id="save-upload" class="button secondary" type="button" data-dashboard-admin hidden>Lưu vào thư viện</button></div>
   <p class="ai-status" role="status"></p><p id="upload-save-status" role="status"></p><div class="ai-result" hidden></div>
+ </article>
+ <article class="card schedule-panel" data-device-schedule="led">
+  <h2>Hẹn giờ đèn GPIO12</h2>
+  <p class="schedule-status" role="status">Đang đọc lịch đèn…</p>
+  <form data-dashboard-admin hidden>
+   <div class="form-grid">
+    <label>Giờ bật<input name="on" type="time" required></label>
+    <label>Giờ tắt<input name="off" type="time" required></label>
+   </div>
+   <label class="check-row"><input name="enabled" type="checkbox"> Lặp lại mỗi ngày theo giờ Việt Nam</label>
+   <button class="button" type="submit">Lưu lịch đèn</button>
+  </form>
  </article>
  <article id="led-panel" class="card led-panel" hidden>
   <div><h2>Đèn hỗ trợ camera</h2><p>Trạm 01</p><p id="led-status" role="status" aria-live="polite">Đang kiểm tra kết nối điều khiển đèn…</p></div>

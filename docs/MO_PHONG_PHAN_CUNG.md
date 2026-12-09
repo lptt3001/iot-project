@@ -35,9 +35,9 @@ Mở <http://localhost:8791/login>. Tài khoản demo là `garden`, mật khẩu
 
 ## ESP32-CAM dùng một file tổng
 
-Mở [sketch tổng v4](../firmware/PTIT_Garden_ESP32CAM_Tong/PTIT_Garden_ESP32CAM_Tong.ino) trong Arduino IDE và chọn **AI Thinker ESP32-CAM**. Cài ArduinoJson 7, DHT sensor library và Adafruit Unified Sensor. Điền tên và mật khẩu Wi-Fi, token trạm và token bộ bơm trong bản sao riêng. Địa chỉ Worker và mã trạm có thể sửa theo hệ thống của nhóm.
+Mở [sketch tổng v5](../firmware/PTIT_Garden_ESP32CAM_Tong/PTIT_Garden_ESP32CAM_Tong.ino) trong Arduino IDE và chọn **AI Thinker ESP32-CAM**. Cài ArduinoJson 7, DHT sensor library và Adafruit Unified Sensor. Điền tên và mật khẩu Wi-Fi, token trạm và token bộ bơm trong bản sao riêng. Địa chỉ Worker và mã trạm có thể sửa theo hệ thống của nhóm.
 
-Sketch dùng GPIO4 cho relay và đọc mưa tại GPIO14 với mức `1` khi khô, `0` khi ướt. GPIO4 cũng điều khiển đèn flash trên bo. Sau khi nạp, mở Serial Monitor ở 115200 baud và tìm dòng `PTIT CAM + PUMP v4`. Firmware ưu tiên giao và xác nhận lệnh bơm trước khi tạm ngắt Wi-Fi để đọc cảm biến đất trên GPIO2.
+Sketch dùng GPIO4 cho relay và đọc mưa tại GPIO14 với mức `1` khi khô, `0` khi ướt. GPIO4 cũng điều khiển đèn flash trên bo. Sau khi nạp, mở Serial Monitor ở 115200 baud và tìm dòng `PTIT CAM + PUMP v5`. Firmware ưu tiên giao và xác nhận lệnh bơm trước khi tạm ngắt Wi-Fi để đọc cảm biến đất trên GPIO2.
 
 ## Chạy đúng firmware trên Wokwi
 
@@ -49,4 +49,4 @@ GPIO14 ở mức `1` khi khô và `0` khi ướt hoặc rút cảm biến. Chọ
 
 ## Kiểm tra trên bàn với nước sạch
 
-Đo đầu ra relay ở lúc khởi động, khi chạy và khi tắt. Xác nhận đồng thời mức GPIO14 trên bo camera gửi số đo và trên bo điều khiển relay. Với hai bo, dùng sơ đồ đi dây có chung GND và tín hiệu DO tương thích 3,3 V, hoặc hai ngõ đo độc lập theo thiết kế của nhóm. Khi bắt đầu từ cảnh báo, lưu mã cảnh báo, mã lượt, giờ làm ướt, trạng thái relay, `actual_on_ms` và lượng nước đo bằng cốc hứng. Đo ít nhất ba lượt cùng cấu hình ống, nguồn và béc trước khi nhập hiệu chuẩn. Ghi thời gian phản ứng và khoảng phun đo được ở riêng biên bản thử thiết bị thật.
+Đo đầu ra relay ở lúc khởi động, khi chạy và khi tắt. Xác nhận đồng thời mức GPIO14 trên bo camera gửi số đo và trên bo điều khiển relay. Với hai bo, dùng sơ đồ đi dây có chung GND và tín hiệu DO tương thích 3,3 V, hoặc hai ngõ đo độc lập theo thiết kế của nhóm. Khi bắt đầu từ cảnh báo, lưu mã cảnh báo, mã lượt, giờ làm ướt, trạng thái relay, `actual_on_ms` và lượng nước đo bằng cốc hứng. Đo một lượt cùng cấu hình ống, nguồn và béc để nhập hiệu chuẩn. Ghi thời gian phản ứng và khoảng phun đo được ở riêng biên bản thử thiết bị thật.
