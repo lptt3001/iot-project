@@ -121,19 +121,28 @@
   </form>
   <p id="spray-bottle-note" class="spray-bottle-note" data-bottle-note>Đang đọc lượng dung dịch.</p>
  </article>
- <article class="card spray-calendar" aria-labelledby="spray-calendar-title" data-spray-calendar>
-  <h2 id="spray-calendar-title">Lịch nạp và phun</h2>
-  <div class="spray-calendar-header">
-   <button class="button secondary" type="button" data-month-step="-1" aria-label="Tháng trước">‹</button>
-   <strong data-calendar-month></strong>
-   <button class="button secondary" type="button" data-month-step="1" aria-label="Tháng sau">›</button>
+ <article class="card spray-chart" aria-labelledby="spray-chart-title" data-spray-chart>
+  <h2 id="spray-chart-title">Nạp và phun · 30 ngày</h2>
+  <div class="spray-chart-header">
+   <strong data-chart-range></strong>
+   <div class="spray-chart-navigation">
+    <button class="button secondary" type="button" data-range-step="-1" aria-label="30 ngày trước">‹</button>
+    <button class="button secondary" type="button" data-range-step="1" aria-label="30 ngày sau" disabled>›</button>
+   </div>
   </div>
-  <div class="spray-calendar-legend">
-   <span><i class="calendar-dot refill"></i>Nạp dung dịch</span>
-   <span><i class="calendar-dot spray"></i>Đã phun</span>
+  <div class="spray-chart-main">
+   <div class="spray-chart-scale" aria-hidden="true" data-chart-scale></div>
+   <div class="spray-chart-plot">
+    <div class="spray-chart-bars" data-chart-bars></div>
+    <div class="spray-chart-tooltip" data-chart-tooltip aria-hidden="true" hidden></div>
+   </div>
+   <div class="spray-chart-dates" data-chart-dates aria-hidden="true"></div>
   </div>
-  <div class="spray-calendar-grid" data-calendar-grid></div>
-  <div class="spray-calendar-detail" aria-live="polite" data-calendar-detail></div>
+  <div class="spray-chart-legend">
+   <span><i class="spray-chart-swatch refill"></i>Nạp dung dịch</span>
+   <span><i class="spray-chart-swatch spray"></i>Đã phun</span>
+  </div>
+  <p class="spray-chart-note" data-chart-note role="status"></p>
  </article>
  </div>
  <article class="card pump-panel spray-water-settings">

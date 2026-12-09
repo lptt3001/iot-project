@@ -501,7 +501,7 @@ test("One-time spray checks weather at execution and dispatch without repeating 
   assert.equal(f.db.prepare("SELECT count(*) AS n FROM pump_runs").get().n, 2);
 });
 
-test("Spray calendar shows only the Vietnam month, real spray usage and increased levels", async t => {
+test("Spray calendar returns real spray usage and increased levels for Vietnam date ranges", async t => {
   const f = await pumpFixture(t);
   const midnight = Date.UTC(2026, 10, 30, 17);
   f.advance(midnight - Date.now() - 5000);
@@ -524,6 +524,17 @@ test("Spray calendar shows only the Vietnam month, real spray usage and increase
   assert.deepEqual(december.events.map(row => [row.kind, row.ml, row.added_ml]), [
     ["spray", 100, undefined], ["refill", 300, 200],
   ]);
+
+  assert.equal((await f.api("/api/spray/calendar?end=2026-02-30")).status, 422);
+  const rolling = await (await f.api("/api/spray/calendar?end=2026-12-01")).json();
+  assert.equal(rolling.start_day, "2026-11-02");
+  assert.equal(rolling.end_day, "2026-12-01");
+  assert.deepEqual(rolling.events.map(row => [row.kind, row.ml, row.added_ml]), [
+    ["refill", 200, 200], ["spray", 100, undefined], ["refill", 300, 200],
+  ]);
+  const previous = await (await f.api("/api/spray/calendar?end=2026-11-30")).json();
+  assert.equal(previous.start_day, "2026-11-01");
+  assert.deepEqual(previous.events, last.events);
 });
 
 test("Android account permissions, FCM test, alert delivery and detail", async t => {

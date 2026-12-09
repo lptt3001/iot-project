@@ -44,10 +44,10 @@
 /* A 500 mL bottle filled from the latest confirmed pump usage. */
 .spray-layout {
   display: grid;
-  grid-template: "pump side" auto "water side" auto "timed side" auto "history side" 1fr / minmax(0, 720px) minmax(236px, 340px);
+  grid-template: "pump side" auto "water side" auto "timed side" auto "history side" 1fr / minmax(0, 720px) minmax(236px, 414px);
   gap: 18px;
   align-items: start;
-  max-width: 1078px;
+  max-width: 1152px;
   margin-bottom: 18px;
 }
 .garden-pump .spray-layout > .pump-panel { min-width: 0; margin-bottom: 0; }
@@ -226,31 +226,51 @@
 .schedule-status { margin: 6px 0 12px; color: #4e695a; }
 .schedule-panel .form-grid input { min-width: 0; }
 
-.spray-calendar { padding: clamp(14px, 2vw, 22px); }
-.spray-calendar-header, .spray-calendar-legend { display: flex; align-items: center; gap: 7px; }
-.spray-calendar-header { justify-content: space-between; margin: 10px 0; }
-.spray-calendar-header .button { padding: 4px 10px; font-size: 16px; line-height: 1; }
-.spray-calendar-legend { flex-wrap: wrap; column-gap: 12px; margin-bottom: 10px; color: #405d50; font-size: 11px; }
-.spray-calendar-legend span { display: inline-flex; gap: 5px; align-items: center; }
-.calendar-dot { display: inline-block; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
-.calendar-dot.refill { background: #bd710c; }
-.calendar-dot.spray { background: #21846a; }
-.spray-calendar-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 3px; }
-.calendar-weekday { text-align: center; font-size: 10px; color: #506c5f; }
-.calendar-day {
-  display: grid; grid-template-rows: 17px 8px; place-items: center;
-  min-height: 36px; padding: 3px 0; border: 1px solid transparent;
-  border-radius: 6px; background: #f5f8f4; color: #254335; font-size: 12px;
-}
-.calendar-day:hover, .calendar-day[aria-pressed="true"] { border-color: #769e85; background: #e7f2e9; }
-.calendar-day[aria-current="date"] { font-weight: 700; }
-.calendar-dots { display: flex; gap: 3px; }
-.calendar-dots .calendar-dot { width: 5px; height: 5px; }
-.spray-calendar-detail { margin-top: 12px; color: #405d50; font-size: 12px; }
-.spray-calendar-detail ul { list-style: none; padding: 0; margin: 6px 0 0; }
-.spray-calendar-detail li { padding: 5px 0; border-top: 1px solid #e8eee8; }
-.spray-calendar-detail li .calendar-dot { margin-right: 6px; }
 
+.spray-chart {
+  --chart-refill: #d38438;
+  --chart-spray: #398e78;
+  padding: clamp(14px, 2vw, 22px);
+}
+.spray-chart-header, .spray-chart-navigation, .spray-chart-legend { display: flex; align-items: center; gap: 7px; }
+.spray-chart-header { justify-content: space-between; margin: 10px 0 13px; }
+.spray-chart-header .button { padding: 5px 10px; font-size: 16px; line-height: 1; }
+.spray-chart-main { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 5px 8px; }
+.spray-chart-scale {
+  display: flex; flex-direction: column; justify-content: space-between;
+  min-width: 17px; margin: -6px 0; color: #4e695a; text-align: right; font-size: 10px;
+}
+.spray-chart-plot {
+  position: relative; min-width: 0; height: 142px; border-bottom: 1px solid #d8e4dc;
+  background: linear-gradient(#e8eee9 1px, transparent 1px) 0 0 / 100% 50%;
+}
+.spray-chart-bars { display: grid; grid-template-columns: repeat(30,minmax(0,1fr)); height: 100%; }
+.spray-chart-day {
+  position: relative; display: flex; justify-content: center; align-items: stretch;
+  padding: 0; min-width: 0; border: 0; border-radius: 3px 3px 0 0; background: none;
+  color: inherit; outline-offset: -1px;
+}
+.spray-chart-day:hover, .spray-chart-day:focus-visible { background: #e9f3ed; }
+.spray-chart-stack { position: relative; display: flex; flex-direction: column-reverse; width: 78%; max-width: 22px; }
+.spray-chart-segment { display: block; flex-shrink: 0; min-height: 2px; }
+.spray-chart-segment:last-child { border-radius: 3px 3px 0 0; }
+.spray-chart-swatch { display: inline-block; width: 8px; height: 9px; border-radius: 2px; }
+.spray-chart-segment.refill, .spray-chart-swatch.refill { background: var(--chart-refill); }
+.spray-chart-segment.spray, .spray-chart-swatch.spray, .spray-chart-unmeasured { background: var(--chart-spray); }
+.spray-chart-unmeasured { position: absolute; left: 50%; width: 4px; height: 4px; border-radius: 50%; transform: translateX(-50%); }
+.spray-chart-dates { grid-column: 2; display: flex; justify-content: space-between; color: #4e695a; font-size: 10px; }
+.spray-chart-legend { margin-top: 13px; flex-wrap: wrap; gap: 6px 14px; color: #405d50; font-size: 11px; }
+.spray-chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.spray-chart-tooltip {
+  position: absolute; z-index: 1; top: 3px; display: grid; gap: 2px;
+  width: max-content; max-width: calc(100% - 6px); padding: 7px 9px;
+  border: 1px solid #dce7de; border-radius: 7px; background: white; color: #254335;
+  box-shadow: 0 3px 12px #2146381a; font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.spray-chart-tooltip .refill { color: #864d13; }
+.spray-chart-tooltip .spray { color: #225c4f; }
+.spray-chart-note { margin-top: 6px; color: #405d50; font-size: 12px; }
+.spray-chart-note:empty { display: none; }
 .spray-bottle-note { margin-top: 12px; font-size: 12px; color: #4e695a; }
 @media (max-width: 750px) {
   .spray-layout { grid-template: "pump" auto "side" auto "water" auto "timed" auto "history" auto / minmax(0, 1fr); }

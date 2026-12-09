@@ -247,8 +247,8 @@
     if (state.page === "spray" && latest) {
       const lastRun = latest.spray.find(run => run.actual_on_ms > 0);
       const key = (latest.water?.refill?.id ?? "") + ":" + (lastRun?.id ?? "");
-      if (lastCalendarKey !== undefined && key !== lastCalendarKey) loadSprayCalendar();
-      lastCalendarKey = key;
+      if (lastChartKey !== undefined && key !== lastChartKey) loadSprayChart();
+      lastChartKey = key;
     }
     const raw = state.data?.devices?.[0]?.soil_raw;
     document.querySelector("[data-soil]").textContent = raw == null
@@ -408,126 +408,154 @@
   }
 
 
-  const calendar = document.querySelector("[data-spray-calendar]");
-  const vnDate = at => new Date(at + 7 * 3600000).toISOString().slice(0, 10);
-  const calendarTime = new Intl.DateTimeFormat("vi-VN", {
-    timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  });
-  let calendarMonth = vnDate(Date.now()).slice(0, 7);
-  let calendarSelected = null;
-  let calendarRequest = 0;
-  let lastCalendarKey;
-  let calendarEvents = [];
-  const eventLabel = { refill: "Nạp dung dịch", spray: "Đã phun" };
 
-  function renderCalendar() {
-    const grid = calendar.querySelector("[data-calendar-grid]");
-    const info = calendar.querySelector("[data-calendar-detail]");
-    const [year, month] = calendarMonth.split("-").map(Number);
-    const first = new Date(calendarMonth + "-01T00:00:00Z");
-    const next = new Date(first);
-    next.setUTCMonth(next.getUTCMonth() + 1);
-    const count = Math.round((next - first) / 86400000);
-    const spacer = (first.getUTCDay() + 6) % 7;
-    const events = new Map();
-    for (const event of calendarEvents) {
-      const day = vnDate(event.at);
-      if (!events.has(day)) events.set(day, []);
-      events.get(day).push(event);
+  const sprayChart = document.querySelector("[data-spray-chart]");
+  const chartDayMs = 86400000;
+  const chartOffset = 7 * 3600000;
+  const chartDate = at => new Date(at).toISOString().slice(0, 10);
+  const todayOnChart = () => Date.parse(chartDate(Date.now() + chartOffset) + "T00:00:00Z");
+  const chartShortDate = at => chartDate(at).slice(5).split("-").reverse().join("/");
+  const chartLongDate = at => chartDate(at).split("-").reverse().join("/");
+  let chartDaysBack = 0;
+  let chartRequest = 0;
+  let lastChartKey;
+
+  function chartMaximum(value) {
+    if (value <= 0) return 100;
+    const magnitude = 10 ** Math.floor(Math.log10(value));
+    return magnitude * [1, 2, 5, 10].find(step => magnitude * step >= value);
+  }
+
+  function chartReading(day) {
+    return [
+      `Nạp ${ml.format(day.refill)} mL`,
+      `Phun ${ml.format(day.spray)} mL`,
+      ...(day.unmeasured ? [`${day.unmeasured} lượt phun chưa rõ lượng`] : []),
+    ];
+  }
+
+  function renderSprayChart(end, events) {
+    const first = end - 29 * chartDayMs;
+    const days = Array.from({ length: 30 }, (_, index) => ({
+      at: first + index * chartDayMs, refill: 0, spray: 0, unmeasured: 0,
+    }));
+    for (const event of events) {
+      const day = days[Math.floor((event.at + chartOffset - first) / chartDayMs)];
+      if (!day) continue;
+      if (event.kind === "refill") day.refill += event.added_ml;
+      if (event.kind === "spray") {
+        if (event.ml == null) day.unmeasured++;
+        else day.spray += event.ml;
+      }
     }
 
-    calendar.querySelector("[data-calendar-month]").textContent = `Tháng ${month}/${year}`;
-    const cells = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"].map(day => {
-      const cell = document.createElement("span");
-      cell.className = "calendar-weekday";
-      cell.textContent = day;
+    const scale = sprayChart.querySelector("[data-chart-scale]");
+    const bars = sprayChart.querySelector("[data-chart-bars]");
+    const tooltip = sprayChart.querySelector("[data-chart-tooltip]");
+    const previouslyFocused = bars.contains(document.activeElement) ? document.activeElement.dataset.day : null;
+    const maximum = chartMaximum(Math.max(...days.map(day => day.refill + day.spray)));
+    sprayChart.querySelector("[data-chart-range]").textContent =
+      `${chartShortDate(first)} – ${chartLongDate(end)}`;
+    sprayChart.querySelector('[data-range-step="1"]').disabled = chartDaysBack === 0;
+
+    function textCell(value, tag = "span") {
+      const cell = document.createElement(tag);
+      cell.textContent = value;
       return cell;
-    });
-    for (let index = 0; index < spacer; index++) cells.push(document.createElement("span"));
-    for (let day = 1; day <= count; day++) {
-      const key = calendarMonth + "-" + String(day).padStart(2, "0");
-      const marks = new Set((events.get(key) ?? []).map(item => item.kind));
+    }
+
+    scale.replaceChildren(
+      textCell(ml.format(maximum) + " mL"), textCell(ml.format(maximum / 2)), textCell("0"),
+    );
+    sprayChart.querySelector("[data-chart-dates]").replaceChildren(
+      ...[0, 7, 14, 21, 29].map(index => textCell(chartShortDate(days[index].at))),
+    );
+
+    function showDay(button, day) {
+      tooltip.replaceChildren(
+        textCell(chartLongDate(day.at), "strong"),
+        ...chartReading(day).map((value, index) => {
+          const line = textCell(value);
+          if (index === 0) line.className = "refill";
+          if (index === 1) line.className = "spray";
+          return line;
+        }),
+      );
+      tooltip.hidden = false;
+      const margin = 5;
+      const last = Math.max(margin, bars.clientWidth - tooltip.offsetWidth - margin);
+      const right = button.offsetLeft + button.offsetWidth + margin;
+      const left = button.offsetLeft - tooltip.offsetWidth - margin;
+      tooltip.style.left = Math.max(margin, Math.min(last, right <= last ? right : left)) + "px";
+    }
+
+    tooltip.hidden = true;
+    bars.replaceChildren(...days.map(day => {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "calendar-day";
-      button.dataset.day = key;
-      button.setAttribute("aria-pressed", String(key === calendarSelected));
-      button.setAttribute("aria-label", [`${day}/${month}/${year}`, ...[...marks].map(kind => eventLabel[kind])].join(", "));
-      button.textContent = String(day);
-      if (key === vnDate(Date.now())) button.setAttribute("aria-current", "date");
-      const dots = document.createElement("span");
-      dots.className = "calendar-dots";
-      dots.setAttribute("aria-hidden", "true");
-      for (const kind of marks) {
-        const dot = document.createElement("i");
-        dot.className = "calendar-dot " + kind;
-        dots.append(dot);
+      button.className = "spray-chart-day";
+      button.dataset.day = chartDate(day.at);
+      button.setAttribute("aria-label", [chartLongDate(day.at), ...chartReading(day)].join(", "));
+      const stack = document.createElement("span");
+      stack.className = "spray-chart-stack";
+      stack.setAttribute("aria-hidden", "true");
+      for (const kind of ["refill", "spray"]) {
+        if (day[kind] <= 0) continue;
+        const segment = document.createElement("i");
+        segment.className = "spray-chart-segment " + kind;
+        segment.style.height = `${day[kind] * 100 / maximum}%`;
+        stack.append(segment);
       }
-      button.append(dots);
-      button.addEventListener("click", () => {
-        calendarSelected = key;
-        renderCalendar();
-        grid.querySelector(`[data-day="${key}"]`).focus();
+      if (day.unmeasured) {
+        const marker = document.createElement("i");
+        marker.className = "spray-chart-unmeasured";
+        marker.style.bottom = `min(calc(100% - 4px), ${(day.refill + day.spray) * 100 / maximum}%)`;
+        stack.append(marker);
+      }
+      button.append(stack);
+      button.addEventListener("pointerenter", () => showDay(button, day));
+      button.addEventListener("pointerleave", () => {
+        if (document.activeElement !== button) tooltip.hidden = true;
       });
-      cells.push(button);
-    }
-    grid.replaceChildren(...cells);
-
-    const selectedEvents = events.get(calendarSelected) ?? [];
-    const heading = document.createElement("strong");
-    heading.textContent = calendarSelected ? "Ngày " + calendarSelected.slice(5).split("-").reverse().join("/") : "";
-    const list = document.createElement("ul");
-    if (!selectedEvents.length) {
-      const item = document.createElement("li");
-      item.textContent = "Không có lượt nạp hoặc phun trong ngày này.";
-      list.append(item);
-    }
-    for (const event of selectedEvents) {
-      const item = document.createElement("li");
-      const dot = document.createElement("i");
-      dot.className = "calendar-dot " + event.kind;
-      dot.setAttribute("aria-hidden", "true");
-      const amount = event.kind === "refill" ? `+${ml.format(event.added_ml)} mL · Mức mới ${ml.format(event.ml)} mL`
-        : (event.ml == null ? "Chưa rõ lượng phun" : `${ml.format(event.ml)} mL`);
-      item.append(dot, `${calendarTime.format(event.at)} · ${eventLabel[event.kind]} · ${amount}`);
-      list.append(item);
-    }
-    info.replaceChildren(heading, list);
+      button.addEventListener("focus", () => showDay(button, day));
+      button.addEventListener("blur", () => { tooltip.hidden = true; });
+      button.addEventListener("click", () => showDay(button, day));
+      button.addEventListener("keydown", event => {
+        if (event.key === "Escape") tooltip.hidden = true;
+        const next = event.key === "ArrowLeft" ? button.previousElementSibling
+          : event.key === "ArrowRight" ? button.nextElementSibling : null;
+        if (next) {
+          event.preventDefault();
+          next.focus();
+        }
+      });
+      return button;
+    }));
+    if (previouslyFocused) bars.querySelector(`[data-day="${previouslyFocused}"]`)?.focus();
   }
 
-  async function loadSprayCalendar() {
-    if (!calendar) return;
-    const request = ++calendarRequest;
-    const month = calendarMonth;
-    calendar.setAttribute("aria-busy", "true");
+  async function loadSprayChart() {
+    if (!sprayChart) return;
+    const request = ++chartRequest;
+    const end = todayOnChart() - chartDaysBack * chartDayMs;
+    const note = sprayChart.querySelector("[data-chart-note]");
+    sprayChart.setAttribute("aria-busy", "true");
     try {
-      const data = await api("/api/spray/calendar?month=" + month, { signal: AbortSignal.timeout(7000) });
-      if (request !== calendarRequest) return;
-      calendarEvents = data.events;
-      if (!calendarSelected || !calendarSelected.startsWith(month + "-")) {
-        const today = vnDate(Date.now());
-        const last = calendarEvents.at(-1);
-        calendarSelected = last ? vnDate(last.at) : today.startsWith(month + "-") ? today : month + "-01";
-      }
-      renderCalendar();
+      const data = await api("/api/spray/calendar?end=" + chartDate(end), { signal: AbortSignal.timeout(7000) });
+      if (request !== chartRequest) return;
+      renderSprayChart(end, data.events);
+      note.textContent = data.events.length ? "" : "Chưa có lượt nạp hoặc phun trong giai đoạn này.";
     } catch (error) {
-      if (request === calendarRequest) calendar.querySelector("[data-calendar-detail]").textContent = error.message;
+      if (request === chartRequest) note.textContent = error.message;
     } finally {
-      if (request === calendarRequest) calendar.removeAttribute("aria-busy");
+      if (request === chartRequest) sprayChart.removeAttribute("aria-busy");
     }
   }
 
-  for (const step of calendar?.querySelectorAll("[data-month-step]") ?? []) {
+  for (const step of sprayChart?.querySelectorAll("[data-range-step]") ?? []) {
     step.addEventListener("click", () => {
-      const date = new Date(calendarMonth + "-01T00:00:00Z");
-      date.setUTCMonth(date.getUTCMonth() + Number(step.dataset.monthStep));
-      const nextMonth = date.toISOString().slice(0, 7);
-      if (!/^\d{4}-\d{2}$/.test(nextMonth)) return;
-      calendarMonth = nextMonth;
-      calendarSelected = calendarMonth + "-01";
-      calendarEvents = [];
-      renderCalendar();
-      loadSprayCalendar();
+      chartDaysBack = Math.max(0, chartDaysBack - Number(step.dataset.rangeStep) * 30);
+      loadSprayChart();
     });
   }
 
@@ -720,7 +748,7 @@
     if (state.page === "irrigation") loadIrrigation(true).catch(error=>toast(error.message,true));
     if (state.page === "mobile") refreshPush();
     if (["spray", "images"].includes(state.page)) loadSchedules();
-    if (state.page === "spray") loadSprayCalendar();
+    if (state.page === "spray") loadSprayChart();
     refreshPumps();
     openAlert();
   });

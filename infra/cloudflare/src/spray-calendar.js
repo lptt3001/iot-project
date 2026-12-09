@@ -1,13 +1,25 @@
 const VN_OFFSET = 7 * 3600000;
+const DAY = 86400000;
+const localDate = at => new Date(at + VN_OFFSET).toISOString().slice(0, 10);
 
-export async function sprayCalendar(db, month, fail) {
-  if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
-    throw fail(422, "Chọn tháng theo định dạng năm-tháng.");
+export async function sprayCalendar(db, { month, endDay }, fail) {
+  let start, end;
+  if (endDay !== null) {
+    const lastDay = /^\d{4}-\d{2}-\d{2}$/.test(endDay) ? Date.parse(endDay + "T00:00:00+07:00") : NaN;
+    if (!Number.isFinite(lastDay) || localDate(lastDay) !== endDay) {
+      throw fail(422, "Ngày kết thúc không hợp lệ.");
+    }
+    end = lastDay + DAY;
+    start = end - 30 * DAY;
+  } else {
+    if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      throw fail(422, "Chọn tháng theo định dạng năm-tháng.");
+    }
+    const utc = new Date(month + "-01T00:00:00Z");
+    start = utc.getTime() - VN_OFFSET;
+    utc.setUTCMonth(utc.getUTCMonth() + 1);
+    end = utc.getTime() - VN_OFFSET;
   }
-  const utc = new Date(month + "-01T00:00:00Z");
-  const start = utc.getTime() - VN_OFFSET;
-  utc.setUTCMonth(utc.getUTCMonth() + 1);
-  const end = utc.getTime() - VN_OFFSET;
   const [refills, sprays] = await db.batch([
     db.prepare(`WITH levels AS (
       SELECT f.id,f.created_at AS at,f.initial_ml AS ml,
@@ -29,5 +41,6 @@ export async function sprayCalendar(db, month, fail) {
   ]);
   const events = [...refills.results.map(row => ({...row, kind: "refill"})),
     ...sprays.results.map(row => ({...row, kind: "spray"}))];
-  return { month, events: events.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)) };
+  return { ...(endDay === null ? { month } : {}), start_day: localDate(start), end_day: localDate(end - DAY),
+    events: events.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)) };
 }

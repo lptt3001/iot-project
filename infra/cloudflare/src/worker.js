@@ -364,7 +364,9 @@ async function handle(request, env, ctx) {
   if (pathname === "/api/spray/calendar") {
     await requireDashboardSession(request, env);
     if (request.method !== "GET") throw new RequestError(405, "Phương thức không được hỗ trợ.");
-    return json(await sprayCalendar(env.DB, url.searchParams.get("month"), rejectRequest));
+    return json(await sprayCalendar(env.DB, {
+      month: url.searchParams.get("month"), endDay: url.searchParams.get("end"),
+    }, rejectRequest));
   }
   const schedules = /^\/api\/schedules(?:\/(led|spray))?$/.exec(pathname);
   if (schedules) {
