@@ -20,6 +20,8 @@ Các chức năng bản mẫu gồm tưới theo thời lượng do admin đặt
 
 Sau các schema bơm và đèn, áp dụng `device-schedules.sql` trước khi triển khai Worker với cron mỗi phút. Web hiển thị theo giờ Việt Nam. Có một lịch đèn hằng ngày và một lịch phun đang chờ. Lịch phun chỉ tạo một lượt nếu trạm trực tuyến, bơm rảnh và có mẫu khô còn hiệu lực. Lịch quá phút hẹn bị bỏ qua. Áp dụng thêm `led-schedule-sync.sql` trước khi triển khai bản hỗ trợ xác nhận lưu lịch trên ESP32. Firmware tổng v6 nhận giờ bật, giờ tắt và trạng thái lặp qua `/led?schedule=2`, lưu vào NVS và gửi xác nhận phiên bản lịch. Firmware v5 tiếp tục dùng `/led?schedule=1`.
 
+Áp dụng `spray-history-samples.sql` trước khi triển khai biểu đồ và nhật ký mẫu trên web. Các bản ghi mẫu nằm trong bảng riêng và web đánh dấu bằng vân sọc trên biểu đồ.
+
 ### Chặn phun theo mưa và theo dõi bình nước
 
 Đợi bơm kết thúc lượt đang hoạt động. Trên cả DB mới và DB đã triển khai, chạy `spray-policy.sql` và các schema PWA/FCM trước, rồi áp dụng **một lần** `wrangler d1 execute ptit-garden --remote --file=pump-water-safety.sql` trước khi deploy Worker. Nếu cần kiểm tra DB đã cập nhật, chạy `PRAGMA table_info(pump_runs)` và kiểm tra cột `device_reported_at`. Dữ liệu thời gian relay của các lượt cũ để trống.

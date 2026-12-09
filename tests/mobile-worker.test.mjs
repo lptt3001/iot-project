@@ -15,7 +15,7 @@ function fixture(t) {
   db.exec("PRAGMA foreign_keys=ON");
   for (const file of [
     "schema", "alerts", "auth", "register", "plant-health", "pwa", "mobile-push", "spray-policy",
-    "pump-water-safety", "rain-do-active-low", "rain-check-on-spray", "led", "device-schedules", "led-schedule-sync", "camera-requests", "automation", "telegram", "telegram-pairing",
+    "pump-water-safety", "rain-do-active-low", "rain-check-on-spray", "led", "device-schedules", "led-schedule-sync", "spray-history-samples", "camera-requests", "automation", "telegram", "telegram-pairing",
     "station-startups", "telegram-recipients",
   ]) {
     db.exec(readFileSync(new URL(`../infra/cloudflare/${file}.sql`, import.meta.url), "utf8"));
@@ -564,10 +564,19 @@ test("Spray calendar returns real spray usage and increased levels for Vietnam d
   assert.equal((await f.api("/api/spray/calendar?month=2027-13")).status, 422);
   const last = await (await f.api("/api/spray/calendar?month=2026-11")).json();
   assert.deepEqual(last.events.map(row => [row.kind, row.added_ml]), [["refill", 200]]);
+  assert.deepEqual(last.samples, []);
   const december = await (await f.api("/api/spray/calendar?month=2026-12")).json();
   assert.deepEqual(december.events.map(row => [row.kind, row.ml, row.added_ml]), [
     ["spray", 100, undefined], ["refill", 300, 200],
   ]);
+  assert.equal(december.samples.length, 12);
+  assert.equal(december.samples.filter(row => row.kind === "spray").length, 9);
+  assert.equal(december.samples.filter(row => row.kind === "refill").length, 3);
+  assert.deepEqual(december.samples.filter(row => new Date(row.at + 7 * 3600000).getUTCDate() === 4)
+    .map(row => [row.kind, row.volume_ml]), [["refill", 220], ["spray", 90]]);
+  const pumps = await f.pumps();
+  assert.equal(pumps.spray.length, 1);
+  assert.equal(pumps.water.remaining_ml, 250);
 
   assert.equal((await f.api("/api/spray/calendar?end=2026-02-30")).status, 422);
   const rolling = await (await f.api("/api/spray/calendar?end=2026-12-01")).json();
@@ -576,9 +585,11 @@ test("Spray calendar returns real spray usage and increased levels for Vietnam d
   assert.deepEqual(rolling.events.map(row => [row.kind, row.ml, row.added_ml]), [
     ["refill", 200, 200], ["spray", 100, undefined], ["refill", 300, 200],
   ]);
+  assert.equal(rolling.samples.length, 2);
   const previous = await (await f.api("/api/spray/calendar?end=2026-11-30")).json();
   assert.equal(previous.start_day, "2026-11-01");
   assert.deepEqual(previous.events, last.events);
+  assert.deepEqual(previous.samples, []);
 });
 
 test("Android account permissions, FCM test, alert delivery and detail", async t => {

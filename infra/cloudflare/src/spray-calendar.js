@@ -20,7 +20,7 @@ export async function sprayCalendar(db, { month, endDay }, fail) {
     utc.setUTCMonth(utc.getUTCMonth() + 1);
     end = utc.getTime() - VN_OFFSET;
   }
-  const [refills, sprays] = await db.batch([
+  const [refills, sprays, samples] = await db.batch([
     db.prepare(`WITH levels AS (
       SELECT f.id,f.created_at AS at,f.initial_ml AS ml,
         max(0,coalesce(previous.initial_ml,0) - coalesce((
@@ -38,9 +38,11 @@ export async function sprayCalendar(db, { month, endDay }, fail) {
         AND r.device_reported_at IS NOT NULL AND r.actual_on_ms>0
         AND coalesce(r.started_at,r.claimed_at)>=? AND coalesce(r.started_at,r.claimed_at)<?
       ORDER BY at`).bind(start - 60000, end, start, end),
+    db.prepare(`SELECT at,kind,volume_ml,seconds FROM spray_history_samples
+      WHERE at>=? AND at<? ORDER BY at`).bind(start, end),
   ]);
   const events = [...refills.results.map(row => ({...row, kind: "refill"})),
     ...sprays.results.map(row => ({...row, kind: "spray"}))];
   return { ...(endDay === null ? { month } : {}), start_day: localDate(start), end_day: localDate(end - DAY),
-    events: events.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)) };
+    events: events.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), samples: samples.results };
 }

@@ -1,7 +1,6 @@
 "use strict";
 
 (() => {
-  const sprayDemo = new URLSearchParams(location.search).get("spray-demo") === "1";
   const activeStates = new Set(["queued", "claimed", "running", "stopping"]);
   const labels = {
     queued: "Chờ giao lệnh", claimed: "Đã giao lệnh",
@@ -32,6 +31,7 @@
   let busy = false;
   let refreshing = false;
   let latest = null;
+  let sampleHistory = [];
   let registration;
   let publicKey;
   let installedPrompt;
@@ -169,9 +169,7 @@
     const fill = `${level * 100}%`;
     const amount = remaining === null ? "—" : ml.format(remaining);
     let note = "Ước tính từ mức đã ghi và lượng bơm đã xác nhận.";
-    if (sprayDemo) {
-      note = "Mức dung dịch tính từ các lượt nạp và phun mô phỏng.";
-    } else if (bottleDraft !== null) {
+    if (bottleDraft !== null) {
       note = pumpActive ? "Chờ lượt bơm kết thúc để lưu mức mới." : "Mức đang chỉnh chưa được lưu.";
     } else if (!water) {
       note = "Chưa đọc được lượng dung dịch.";
@@ -193,7 +191,7 @@
     if (bottleSlider) {
       bottleSlider.value = String(Math.round(level * bottleCapacityMl));
       bottleSlider.setAttribute("aria-valuetext", bottleSlider.value + " mL");
-      bottleSlider.disabled = sprayDemo || !water || busy || pumpActive;
+      bottleSlider.disabled = !water || busy || pumpActive;
       bottleSave.disabled = bottleSlider.disabled || bottleDraft === null;
       bottleCancel.hidden = bottleDraft === null;
       bottleCancel.disabled = busy;
@@ -201,11 +199,41 @@
     }
   }
 
+  function renderPumpHistory(mode) {
+    const list = document.querySelector(`[data-history="${mode}"]`);
+    const rows = (latest?.[mode] ?? []).map(row => ({ at: row.requested_at, pump: row }));
+    if (mode === "spray") {
+      for (const sample of sampleHistory) rows.push({ at: sample.at, sample });
+      rows.sort((left, right) => right.at - left.at);
+    }
+    if (!rows.length) {
+      const empty = document.createElement("li");
+      empty.textContent = latest ? "Chưa có lượt nào." : "Lịch sử chưa sẵn sàng.";
+      list.replaceChildren(empty);
+      return;
+    }
+    list.replaceChildren(...rows.map(({ pump: row, sample }) => {
+      if (sample) return sampleHistoryItem(sample);
+      const item = document.createElement("li");
+      const detail = [date(row.requested_at), `${row.seconds} giây yêu cầu`, runLabel(row), row.requested_by];
+      if (row.stop_requested_at != null) detail.push(`Yêu cầu dừng lúc ${date(row.stop_requested_at)}`);
+      for (const reason of new Set([reasons[row.reason_code], reasons[row.device_reason_code]])) {
+        if (reason) detail.push(reason);
+      }
+      if (row.actual_on_ms != null) detail.push(`Relay bật ${row.actual_on_ms} ms`);
+      if (mode === "spray" || latest.water?.refill?.shared) {
+        if (row.water_ml != null) detail.push(`${ml.format(row.water_ml)} mL`);
+        else if (!activeStates.has(row.state)) detail.push("Lượng nước chưa xác định");
+      }
+      item.textContent = detail.join(" · ");
+      return item;
+    }));
+  }
+
   function renderPumps() {
     const pumpActive = hasActivePump(latest);
     for (const panel of panels) {
       const mode = panel.dataset.pump;
-      if (sprayDemo && mode === "spray") continue;
       const rows = latest?.[mode] ?? [];
       const active = rows.find(row => activeStates.has(row.state));
       panel.querySelector("[data-controller]").textContent = latest?.online
@@ -226,31 +254,12 @@
       }
       panel.querySelector("[type=submit]").disabled = busy || !latest?.online || pumpActive || blocked;
       panel.querySelector("[data-stop]").disabled = busy || (latest !== null && !active);
-      const list = document.querySelector(`[data-history="${mode}"]`);
-      list.replaceChildren(...(rows.length ? rows : [null]).map(row => {
-        const item = document.createElement("li");
-        if (row) {
-          const detail = [date(row.requested_at), `${row.seconds} giây yêu cầu`, runLabel(row), row.requested_by];
-          if (row.stop_requested_at != null) detail.push(`Yêu cầu dừng lúc ${date(row.stop_requested_at)}`);
-          for (const reason of new Set([reasons[row.reason_code], reasons[row.device_reason_code]])) {
-            if (reason) detail.push(reason);
-          }
-          if (row.actual_on_ms != null) detail.push(`Relay bật ${row.actual_on_ms} ms`);
-          if (mode === "spray" || latest.water?.refill?.shared) {
-            if (row.water_ml != null) detail.push(`${ml.format(row.water_ml)} mL`);
-            else if (!activeStates.has(row.state)) detail.push("Lượng nước chưa xác định");
-          }
-          item.textContent = detail.join(" · ");
-        } else item.textContent = latest ? "Chưa có lượt nào." : "Lịch sử chưa sẵn sàng.";
-        return item;
-      }));
+      renderPumpHistory(mode);
     }
-    if (!sprayDemo) {
-      document.querySelector("[data-water-summary]").textContent =
-        latest ? waterSummary(latest.water) : "Chưa đọc được số liệu bình nước.";
-      if (bottle) renderSprayBottle(latest?.water, pumpActive);
-    }
-    if (!sprayDemo && state.page === "spray" && latest) {
+    document.querySelector("[data-water-summary]").textContent =
+      latest ? waterSummary(latest.water) : "Chưa đọc được số liệu bình nước.";
+    if (bottle) renderSprayBottle(latest?.water, pumpActive);
+    if (state.page === "spray" && latest) {
       const lastRun = latest.spray.find(run => run.actual_on_ms > 0);
       const key = (latest.water?.refill?.id ?? "") + ":" + (lastRun?.id ?? "");
       if (lastChartKey !== undefined && key !== lastChartKey) loadSprayChart();
@@ -262,7 +271,6 @@
   }
 
   async function saveWater(form) {
-    if (sprayDemo) return;
     const resource = form.dataset.water;
     const adjusting = resource === "level";
     if (adjusting && (bottleDraft === null || !latest || busy || hasActivePump(latest))) return;
@@ -386,7 +394,7 @@
   }
 
   async function saveSchedule(kind, body) {
-    if (scheduleBusy || (sprayDemo && kind === "spray")) return;
+    if (scheduleBusy) return;
     scheduleBusy = true;
     try {
       scheduleData = await api("/api/schedules/" + kind, { method: "PUT", body, signal: AbortSignal.timeout(7000) });
@@ -436,53 +444,21 @@
   let chartDaysBack = 0;
   let chartRequest = 0;
   let lastChartKey;
-  const demoEnd = Date.UTC(2026, 11, 9);
-  const demoEvents = sprayDemo ? [
-    ["01T07:15", "refill", 400], ["01T17:20", "spray", 70],
-    ["02T07:35", "spray", 120],
-    ["03T18:10", "spray", 60],
-    ["04T07:45", "refill", 220], ["04T17:30", "spray", 90],
-    ["05T16:50", "spray", 50],
-    ["06T08:00", "refill", 270],
-    ["07T07:10", "spray", 80], ["07T17:15", "spray", 50],
-    ["08T17:40", "spray", 110], ["09T07:30", "spray", 60],
-  ].map(([at, kind, amount]) => ({
-    at: Date.parse("2026-12-" + at + ":00+07:00"), kind,
-    ...(kind === "refill" ? { added_ml: amount } : { ml: amount }),
-  })) : [];
 
-  function showSprayDemo() {
-    const page = document.querySelector("#page-spray");
-    page.dataset.sprayDemo = "";
-    page.querySelector("[data-spray-demo-banner]").hidden = false;
-    page.querySelector(".subtitle").textContent = "Xem lịch sử và lượng dung dịch dùng trong buổi trình diễn.";
-    for (const card of page.querySelectorAll('[data-pump="spray"], .spray-water-settings, [data-device-schedule="spray"]')) {
-      card.hidden = true;
-    }
-    const sprayEvents = demoEvents.filter(event => event.kind === "spray");
-    const refillEvents = demoEvents.filter(event => event.kind === "refill");
-    const sprayed = sprayEvents.reduce((total, event) => total + event.ml, 0);
-    const refilled = refillEvents.reduce((total, event) => total + event.added_ml, 0);
-    page.querySelector("[data-spray-demo-summary]").textContent =
-      `01–09/12/2026 · ${sprayEvents.length} lượt phun · ${refillEvents.length} lần nạp`;
-    renderSprayBottle({ refill: true, remaining_ml: refilled - sprayed }, false);
-    page.querySelector(".spray-history h2").textContent = "Nhật ký nạp và phun";
-    const list = page.querySelector('[data-history="spray"]');
-    list.replaceChildren(...demoEvents.slice().reverse().map(event => {
-      const item = document.createElement("li");
-      item.className = "spray-demo-entry";
-      const label = document.createElement("strong");
-      label.className = event.kind;
-      label.textContent = event.kind === "refill" ? "Nạp dung dịch" : "Đã phun";
-      const volume = document.createElement("span");
-      volume.textContent = `${ml.format(event.added_ml ?? event.ml)} mL`;
-      const time = document.createElement("time");
-      time.dateTime = new Date(event.at).toISOString();
-      time.textContent = scheduleTime.format(event.at);
-      if (event.kind === "spray") time.textContent += ` · ${event.ml / 10} giây`;
-      item.append(label, volume, time);
-      return item;
-    }));
+  function sampleHistoryItem(event) {
+    const item = document.createElement("li");
+    item.className = "spray-sample-entry";
+    const label = document.createElement("strong");
+    label.className = event.kind;
+    label.textContent = event.kind === "refill" ? "Nạp dung dịch · Mẫu" : "Đã phun · Mẫu";
+    const volume = document.createElement("span");
+    volume.textContent = `${ml.format(event.volume_ml)} mL`;
+    const time = document.createElement("time");
+    time.dateTime = new Date(event.at).toISOString();
+    time.textContent = scheduleTime.format(event.at);
+    if (event.seconds != null) time.textContent += ` · ${event.seconds} giây`;
+    item.append(label, volume, time);
+    return item;
   }
 
   function chartMaximum(value) {
@@ -492,20 +468,24 @@
   }
 
   function chartReading(day) {
-    return [
-      `Nạp ${ml.format(day.refill)} mL`,
-      `Phun ${ml.format(day.spray)} mL`,
-      ...(day.unmeasured ? [`${day.unmeasured} lượt phun chưa rõ lượng`] : []),
-    ];
+    const lines = [];
+    if (!(day.sampleRefill || day.sampleSpray) || day.refill || day.spray || day.unmeasured) {
+      lines.push(["refill", `Nạp ${ml.format(day.refill)} mL`], ["spray", `Phun ${ml.format(day.spray)} mL`]);
+    }
+    if (day.sampleRefill) lines.push(["refill", `Nạp mẫu ${ml.format(day.sampleRefill)} mL`]);
+    if (day.sampleSpray) lines.push(["spray", `Phun mẫu ${ml.format(day.sampleSpray)} mL`]);
+    if (day.unmeasured) lines.push(["", `${day.unmeasured} lượt phun chưa rõ lượng`]);
+    return lines;
   }
 
-  function renderSprayChart(end, events) {
+  function renderSprayChart(end, events, samples) {
     const first = end - 29 * chartDayMs;
     const days = Array.from({ length: 30 }, (_, index) => ({
-      at: first + index * chartDayMs, refill: 0, spray: 0, unmeasured: 0,
+      at: first + index * chartDayMs, refill: 0, spray: 0, unmeasured: 0, sampleRefill: 0, sampleSpray: 0,
     }));
+    const dayOf = event => days[Math.floor((event.at + chartOffset - first) / chartDayMs)];
     for (const event of events) {
-      const day = days[Math.floor((event.at + chartOffset - first) / chartDayMs)];
+      const day = dayOf(event);
       if (!day) continue;
       if (event.kind === "refill") day.refill += event.added_ml;
       if (event.kind === "spray") {
@@ -514,11 +494,19 @@
       }
     }
 
+    for (const event of samples) {
+      const day = dayOf(event);
+      if (!day) continue;
+      if (event.kind === "refill") day.sampleRefill += event.volume_ml;
+      else day.sampleSpray += event.volume_ml;
+    }
+    const totalVolume = day => day.refill + day.spray + day.sampleRefill + day.sampleSpray;
+    sprayChart.querySelector("[data-chart-sample-legend]").hidden = samples.length === 0;
     const scale = sprayChart.querySelector("[data-chart-scale]");
     const bars = sprayChart.querySelector("[data-chart-bars]");
     const tooltip = sprayChart.querySelector("[data-chart-tooltip]");
     const previouslyFocused = bars.contains(document.activeElement) ? document.activeElement.dataset.day : null;
-    const maximum = chartMaximum(Math.max(...days.map(day => day.refill + day.spray)));
+    const maximum = chartMaximum(Math.max(...days.map(totalVolume)));
     sprayChart.querySelector("[data-chart-range]").textContent =
       `${chartShortDate(first)} – ${chartLongDate(end)}`;
     sprayChart.querySelector('[data-range-step="1"]').disabled = chartDaysBack === 0;
@@ -539,10 +527,9 @@
     function showDay(button, day) {
       tooltip.replaceChildren(
         textCell(chartLongDate(day.at), "strong"),
-        ...chartReading(day).map((value, index) => {
+        ...chartReading(day).map(([kind, value]) => {
           const line = textCell(value);
-          if (index === 0) line.className = "refill";
-          if (index === 1) line.className = "spray";
+          line.className = kind;
           return line;
         }),
       );
@@ -560,21 +547,25 @@
       button.type = "button";
       button.className = "spray-chart-day";
       button.dataset.day = chartDate(day.at);
-      button.setAttribute("aria-label", [chartLongDate(day.at), ...chartReading(day)].join(", "));
+      button.setAttribute("aria-label", [chartLongDate(day.at), ...chartReading(day).map(([, value]) => value)].join(", "));
       const stack = document.createElement("span");
       stack.className = "spray-chart-stack";
       stack.setAttribute("aria-hidden", "true");
-      for (const kind of ["refill", "spray"]) {
-        if (day[kind] <= 0) continue;
+      const segments = [
+        ["refill", day.refill], ["refill sample", day.sampleRefill],
+        ["spray", day.spray], ["spray sample", day.sampleSpray],
+      ];
+      for (const [kind, volume] of segments) {
+        if (volume <= 0) continue;
         const segment = document.createElement("i");
         segment.className = "spray-chart-segment " + kind;
-        segment.style.height = `${day[kind] * 100 / maximum}%`;
+        segment.style.height = `${volume * 100 / maximum}%`;
         stack.append(segment);
       }
       if (day.unmeasured) {
         const marker = document.createElement("i");
         marker.className = "spray-chart-unmeasured";
-        marker.style.bottom = `min(calc(100% - 4px), ${(day.refill + day.spray) * 100 / maximum}%)`;
+        marker.style.bottom = `min(calc(100% - 4px), ${totalVolume(day) * 100 / maximum}%)`;
         stack.append(marker);
       }
       button.append(stack);
@@ -602,20 +593,17 @@
   async function loadSprayChart() {
     if (!sprayChart) return;
     const request = ++chartRequest;
-    const end = (sprayDemo ? demoEnd : todayOnChart()) - chartDaysBack * chartDayMs;
+    const end = todayOnChart() - chartDaysBack * chartDayMs;
     const note = sprayChart.querySelector("[data-chart-note]");
     const empty = "Chưa có lượt nạp hoặc phun trong giai đoạn này.";
-    if (sprayDemo) {
-      renderSprayChart(end, chartDaysBack === 0 ? demoEvents : []);
-      note.textContent = chartDaysBack === 0 ? "" : empty;
-      return;
-    }
     sprayChart.setAttribute("aria-busy", "true");
     try {
       const data = await api("/api/spray/calendar?end=" + chartDate(end), { signal: AbortSignal.timeout(7000) });
       if (request !== chartRequest) return;
-      renderSprayChart(end, data.events);
-      note.textContent = data.events.length ? "" : empty;
+      sampleHistory = data.samples ?? [];
+      renderSprayChart(end, data.events, sampleHistory);
+      renderPumpHistory("spray");
+      note.textContent = data.events.length || sampleHistory.length ? "" : empty;
     } catch (error) {
       if (request === chartRequest) note.textContent = error.message;
     } finally {
@@ -632,7 +620,6 @@
 
   async function refreshPumps() {
     if (document.hidden || refreshing || busy || !["irrigation", "spray"].includes(state.page)) return;
-    if (sprayDemo && state.page === "spray") return;
     refreshing = true;
     try {
       const result = await api("/api/pumps", { signal: AbortSignal.timeout(4000) });
@@ -664,7 +651,7 @@
   }
 
   async function control(panel, actionName) {
-    if (busy || (sprayDemo && panel.dataset.pump === "spray")) return;
+    if (busy) return;
     const form = panel.querySelector("form");
     const sprayStart = actionName === "start" && panel.dataset.pump === "spray";
     const seconds = form.elements.seconds.valueAsNumber;
@@ -816,11 +803,10 @@
     install.hidden = true;
   });
   document.querySelector("#push-alert button").addEventListener("click", () => document.querySelector("#push-alert").close());
-  if (sprayDemo) showSprayDemo();
   document.addEventListener("garden-route", () => {
     if (state.page === "irrigation") loadIrrigation(true).catch(error=>toast(error.message,true));
     if (state.page === "mobile") refreshPush();
-    if (state.page === "images" || (state.page === "spray" && !sprayDemo)) loadSchedules();
+    if (["images", "spray"].includes(state.page)) loadSchedules();
     if (state.page === "spray") loadSprayChart();
     refreshPumps();
     openAlert();
@@ -833,7 +819,7 @@
     }
   }, 6000);
   setInterval(() => {
-    if (!sprayDemo && state.page === "spray" && !document.hidden &&
+    if (state.page === "spray" && !document.hidden &&
         ((scheduleData?.spray?.status === "pending" && scheduleData.spray.run_at <= Date.now()) ||
           (scheduleData?.spray?.status === "queued" && activeStates.has(scheduleData.spray.pump_state)))) {
       loadSchedules();
