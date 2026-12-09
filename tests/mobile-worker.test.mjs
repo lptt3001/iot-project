@@ -15,7 +15,7 @@ function fixture(t) {
   db.exec("PRAGMA foreign_keys=ON");
   for (const file of [
     "schema", "alerts", "auth", "register", "plant-health", "pwa", "mobile-push", "spray-policy",
-    "pump-water-safety", "rain-do-active-low", "rain-check-on-spray", "led", "device-schedules", "camera-requests", "automation", "telegram", "telegram-pairing",
+    "pump-water-safety", "rain-do-active-low", "rain-check-on-spray", "led", "device-schedules", "led-schedule-sync", "camera-requests", "automation", "telegram", "telegram-pairing",
     "station-startups", "telegram-recipients",
   ]) {
     db.exec(readFileSync(new URL(`../infra/cloudflare/${file}.sql`, import.meta.url), "utf8"));
@@ -123,7 +123,7 @@ async function pumpFixture(t) {
   const controller = await pumps();
   assert.equal(controller.online, true);
   assert.equal(controller.seen_at, clock);
-  return { db, env, api, pest, poll, sample, start, decide, pumps, refill, calibrate,
+  return { db, env, call, api, pest, poll, sample, start, decide, pumps, refill, calibrate,
     advance: ms => { clock += ms; return clock; } };
 }
 
@@ -431,6 +431,26 @@ test("Daily LED scheduling handles midnight, manual overrides and firmware compa
   assert.equal(saved.status, 200);
   const { led } = await saved.json();
   assert.equal(led.next_at, before + 60000);
+  assert.equal(led.synced_to_station, 0);
+  const ledPath = "/device/v1/station-001/led";
+  const station = { token: f.env.DEVICE_TOKEN };
+  const readDevice = async () => {
+    const response = await f.call(ledPath + "?schedule=2", station);
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    assert.ok(body.length <= 128, "response fits the firmware buffer");
+    return JSON.parse(body);
+  };
+  const confirm = body => f.call(ledPath, { ...station, method: "POST", body });
+  const readLedSchedule = async () => (await (await f.api("/api/schedules")).json()).led;
+  const firstCommand = await readDevice();
+  assert.deepEqual(firstCommand.schedule, { revision: led.revision, enabled: 1, on_min: 1439, off_min: 1 });
+  assert.equal(firstCommand.at, before / 1000);
+  assert.equal((await confirm({ revision: firstCommand.revision, on: firstCommand.on })).status, 200);
+  assert.equal((await readLedSchedule()).synced_to_station, 0);
+  assert.equal((await confirm({ revision: firstCommand.revision, on: firstCommand.on,
+    schedule_revision: led.revision })).status, 200);
+  assert.equal((await readLedSchedule()).synced_to_station, 1);
   await runSchedules(f.env);
   assert.equal(f.db.prepare("SELECT desired_on FROM led_control").get().desired_on, 0);
   f.advance(60000);
@@ -440,7 +460,7 @@ test("Daily LED scheduling handles midnight, manual overrides and firmware compa
   await runSchedules(f.env);
   assert.equal(f.db.prepare("SELECT revision FROM led_control").get().revision, on.revision);
   assert.deepEqual(await ledCommand(f.env.DB), { revision: on.revision, on: 1 });
-  assert.deepEqual((await ledCommand(f.env.DB, true)).schedule, { on_min: 1439, off_min: 1 });
+  assert.deepEqual((await ledCommand(f.env.DB, 1)).schedule, { on_min: 1439, off_min: 1 });
   await f.api("/api/led", { on: false, revision: on.revision }, "PUT");
   f.advance(60000);
   await runSchedules(f.env);
@@ -448,6 +468,30 @@ test("Daily LED scheduling handles midnight, manual overrides and firmware compa
   f.advance(60000);
   await runSchedules(f.env);
   assert.equal(f.db.prepare("SELECT desired_on FROM led_control").get().desired_on, 0);
+
+  const disabled = await f.api("/api/schedules/led", { enabled: false, on: "23:59", off: "00:01" }, "PUT");
+  assert.equal(disabled.status, 200);
+  const disabledCommand = await readDevice();
+  assert.equal(disabledCommand.schedule.enabled, 0);
+  assert.equal(disabledCommand.schedule.revision, led.revision + 1);
+  assert.equal((await ledCommand(f.env.DB, 1)).schedule, null);
+  const ack = { revision: disabledCommand.revision, on: disabledCommand.on };
+  assert.equal((await confirm({ ...ack, schedule_revision: 0.5 })).status, 422);
+  assert.equal((await confirm({ ...ack, schedule_revision: led.revision })).status, 409);
+  assert.equal((await readLedSchedule()).synced_to_station, 0);
+  assert.equal((await confirm({ ...ack, schedule_revision: disabledCommand.schedule.revision })).status, 200);
+  assert.equal((await readLedSchedule()).synced_to_station, 1);
+
+  // Saving a schedule during its on window takes effect on the next device poll.
+  const active = await f.api("/api/schedules/led", { enabled: true, on: "23:59", off: "00:04" }, "PUT");
+  assert.equal(active.status, 200);
+  const activeCommand = await readDevice();
+  assert.equal(activeCommand.on, 1);
+  assert.equal(activeCommand.schedule.off_min, 4);
+  assert.equal((await readLedSchedule()).synced_to_station, 0);
+  f.db.exec(`UPDATE led_control SET revision=2147483647, updated_at=4294967295000;
+    UPDATE led_schedule SET revision=4294967295, on_min=1438, off_min=1439;`);
+  assert.equal((await readDevice()).schedule.revision, 4294967295);
 });
 
 test("One-time spray checks weather at execution and dispatch without repeating a run", async t => {

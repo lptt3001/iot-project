@@ -464,7 +464,7 @@ async function handle(request, env, ctx) {
     if (pathname === `${DEVICE_PATH}/led`) {
       if (!["GET", "POST"].includes(request.method)) throw new RequestError(405, "Method not allowed.", { Allow: "GET, POST" });
       await authenticateDevice(request, env.DEVICE_TOKEN);
-      return json(request.method === "GET" ? await ledCommand(env.DB, url.searchParams.get("schedule") === "1")
+      return json(request.method === "GET" ? await ledCommand(env.DB, Number(url.searchParams.get("schedule")))
         : await confirmLed(env.DB, await readSmallJson(request)));
     }
     const imagePrefix = `${DEVICE_PATH}/images/`;

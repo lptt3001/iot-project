@@ -330,6 +330,7 @@
   });
   let scheduleData;
   let scheduleBusy = false;
+  let scheduleLoading = false;
   const hhmm = minutes => [Math.floor(minutes / 60), minutes % 60]
     .map(part => String(part).padStart(2, "0")).join(":");
 
@@ -346,9 +347,10 @@
           form.elements.off.value = hhmm(led.off_min);
           form.elements.enabled.checked = Boolean(led.enabled);
         }
-        status.textContent = led.enabled
+        const timing = led.enabled
           ? `Bật ${hhmm(led.on_min)} · Tắt ${hhmm(led.off_min)} · Giờ Việt Nam`
-          : "Lịch đèn đang tắt.";
+          : "Lịch đèn đang tắt";
+        status.textContent = `${timing} · ${led.synced_to_station ? "ESP32 đã lưu lịch" : "Chờ ESP32 lưu lịch"}`;
         continue;
       }
       const job = scheduleData?.spray;
@@ -364,15 +366,22 @@
     }
   }
 
-  async function loadSchedules() {
-    if (scheduleBusy) return;
+  async function loadSchedules(fillLed = true) {
+    if (scheduleLoading || scheduleBusy) return;
+    scheduleLoading = true;
+    const previous = scheduleData;
     try {
-      scheduleData = await api("/api/schedules", { signal: AbortSignal.timeout(7000) });
-      renderSchedules(true);
+      const result = await api("/api/schedules", { signal: AbortSignal.timeout(7000) });
+      if (scheduleBusy || scheduleData !== previous) return;
+      scheduleData = result;
+      renderSchedules(fillLed);
     } catch (error) {
+      if (scheduleBusy || scheduleData !== previous) return;
       for (const panel of schedulePanels) {
         panel.querySelector(".schedule-status").textContent = error.message;
       }
+    } finally {
+      scheduleLoading = false;
     }
   }
 
@@ -384,7 +393,8 @@
       if (kind === "spray") {
         document.querySelector('[data-device-schedule="spray"] input[name="confirmed"]').checked = false;
       }
-      toast(body.action === "cancel" ? "Đã hủy lịch phun." : "Đã lưu lịch.");
+      if (kind === "led") toast("Đã lưu trên web. Đang chờ ESP32 xác nhận.");
+      else toast(body.action === "cancel" ? "Đã hủy lịch phun." : "Đã lưu lịch.");
     } catch (error) {
       toast(error.message, true);
     } finally {
@@ -817,6 +827,11 @@
   });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(error => console.warn(error.name));
   setInterval(refreshPumps, 2000);
+  setInterval(() => {
+    if (state.page === "images" && !document.hidden && scheduleData?.led?.synced_to_station === 0) {
+      loadSchedules(false);
+    }
+  }, 6000);
   setInterval(() => {
     if (!sprayDemo && state.page === "spray" && !document.hidden &&
         ((scheduleData?.spray?.status === "pending" && scheduleData.spray.run_at <= Date.now()) ||

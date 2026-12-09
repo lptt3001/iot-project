@@ -23,9 +23,17 @@ function nextLedEdge(now, on, off) {
   return Math.min(future(on), future(off));
 }
 
+function ledStateAt(now, on, off) {
+  const localMinute = Math.floor(((now + VIETNAM_OFFSET_MS) % DAY_MS) / MINUTE_MS);
+  const since = minute => (localMinute - minute + 1440) % 1440;
+  return +(since(on) < since(off));
+}
+
 export async function readSchedules(db) {
   const [led, spray] = await db.batch([
-    db.prepare("SELECT enabled,on_min,off_min,next_at FROM led_schedule WHERE id=1"),
+    db.prepare(`SELECT s.enabled,s.on_min,s.off_min,s.next_at,s.revision,
+      coalesce(sync.revision=s.revision,0) AS synced_to_station
+      FROM led_schedule s LEFT JOIN led_schedule_sync sync USING(id) WHERE s.id=1`),
     db.prepare(`SELECT s.id,s.run_at,s.seconds,s.status,s.reason_code,
       p.state AS pump_state,p.reason_code AS pump_reason,p.device_reason_code
       FROM spray_schedules s LEFT JOIN pump_runs p USING(id)
@@ -43,8 +51,15 @@ export async function writeSchedule(env, kind, body, account, fail) {
     if (typeof body?.enabled !== "boolean" || on === null || off === null || on === off) {
       throw fail(422, "Chọn hai giờ bật và tắt khác nhau.");
     }
-    await db.prepare(`UPDATE led_schedule SET on_min=?,off_min=?,enabled=?,next_at=?,revision=revision+1
-      WHERE id=1`).bind(on, off, +body.enabled, body.enabled ? nextLedEdge(now, on, off) : null).run();
+    const update = db.prepare(`UPDATE led_schedule SET on_min=?,off_min=?,enabled=?,next_at=?,revision=revision+1
+      WHERE id=1`).bind(on, off, +body.enabled, body.enabled ? nextLedEdge(now, on, off) : null);
+    if (body.enabled) {
+      const desired = ledStateAt(now, on, off);
+      await db.batch([update, db.prepare(`UPDATE led_control SET desired_on=?,revision=revision+1,updated_at=?
+        WHERE id=1`).bind(desired, now)]);
+    } else {
+      await update.run();
+    }
   } else if (body?.action === "cancel") {
     if (typeof body.id !== "string") throw fail(422, "Mã lịch phun không hợp lệ.");
     const result = await db.prepare(`UPDATE spray_schedules SET status='cancelled'
@@ -76,9 +91,7 @@ export async function runSchedules(env, now = Date.now()) {
   ]);
   const lamp = led.results[0];
   if (lamp) {
-    const localMinute = Math.floor(((now + VIETNAM_OFFSET_MS) % DAY_MS) / MINUTE_MS);
-    const since = minute => (localMinute - minute + 1440) % 1440;
-    const on = +(since(lamp.on_min) < since(lamp.off_min));
+    const on = ledStateAt(now, lamp.on_min, lamp.off_min);
     const next = nextLedEdge(now, lamp.on_min, lamp.off_min);
     await db.batch([
       db.prepare(`UPDATE led_control SET desired_on=?,revision=revision+1,updated_at=?

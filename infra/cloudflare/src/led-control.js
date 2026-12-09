@@ -28,8 +28,16 @@ export async function setLed(db, body) {
 }
 
 // Numeric on/off and stable field order keep the firmware response small and easy to validate.
-export async function ledCommand(db, includeSchedule = false) {
-  if (includeSchedule) {
+export async function ledCommand(db, scheduleVersion = 0) {
+  if (scheduleVersion === 2) {
+    const row = await db.prepare(`SELECT c.revision,c.desired_on,c.updated_at,
+      s.revision AS schedule_revision,s.enabled,s.on_min,s.off_min
+      FROM led_control c JOIN led_schedule s ON s.id=1 WHERE c.id=1`).first();
+    return { revision: row.revision, on: row.desired_on,
+      at: Math.floor((row.updated_at ?? 0) / 1000),
+      schedule: { revision: row.schedule_revision, enabled: row.enabled, on_min: row.on_min, off_min: row.off_min } };
+  }
+  if (scheduleVersion === 1) {
     const row = await db.prepare(`SELECT c.revision,c.desired_on,s.on_min,s.off_min
       FROM led_control c LEFT JOIN led_schedule s ON s.id=1 AND s.enabled=1 WHERE c.id=1`).first();
     return { revision: row.revision, on: row.desired_on, schedule: row.on_min === null
@@ -44,10 +52,25 @@ export async function confirmLed(db, body) {
       (body.on !== 0 && body.on !== 1)) {
     throw new LedControlError(422, 'Xác nhận đèn không hợp lệ.');
   }
-  const now = Date.now();
-  const result = await db.prepare(`UPDATE led_control SET applied_on = ?, applied_revision = ?, confirmed_at = ?
+  const syncedRevision = body.schedule_revision;
+  if (syncedRevision !== undefined && (!Number.isInteger(syncedRevision) || syncedRevision < 0 || syncedRevision > 4294967295)) {
+    throw new LedControlError(422, 'Mã lịch đèn không hợp lệ.');
+  }
+  const command = db.prepare(`UPDATE led_control SET applied_on = ?, applied_revision = ?, confirmed_at = ?
     WHERE id = 1 AND revision = ? AND desired_on = ? RETURNING id`)
-    .bind(body.on, body.revision, now, body.revision, body.on).all();
-  if (!result.results.length) throw new LedControlError(409, 'Lệnh đèn đã thay đổi.');
+    .bind(body.on, body.revision, Date.now(), body.revision, body.on);
+  if (syncedRevision === undefined) {
+    if (!(await command.all()).results.length) throw new LedControlError(409, 'Lệnh đèn đã thay đổi.');
+    return { ok: true };
+  }
+  const [result, schedule] = await db.batch([
+    command,
+    db.prepare(`INSERT INTO led_schedule_sync(id, revision)
+      SELECT id,revision FROM led_schedule WHERE id=1 AND revision=?
+      ON CONFLICT(id) DO UPDATE SET revision=excluded.revision RETURNING revision`).bind(syncedRevision),
+  ]);
+  if (!result.results.length || !schedule.results.length) {
+    throw new LedControlError(409, 'Lệnh hoặc lịch đèn đã thay đổi.');
+  }
   return { ok: true };
 }

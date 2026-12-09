@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS led_schedule_sync (
+  id INTEGER PRIMARY KEY CHECK (id=1),
+  revision INTEGER NOT NULL
+) STRICT;

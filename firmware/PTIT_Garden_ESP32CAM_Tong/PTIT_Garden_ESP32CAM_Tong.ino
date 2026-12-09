@@ -1,4 +1,4 @@
-// PTIT Garden - ESP32-CAM AI Thinker, bơm GPIO4 và đèn điều khiển GPIO12.
+// PTIT Garden - ESP32-CAM AI Thinker, bơm GPIO4 và đèn bẫy GPIO12.
 // Arduino IDE: AI Thinker ESP32-CAM. Cài thư viện ArduinoJson 7 và DHT sensor library.
 // Điền CLOUD_DEVICE_TOKEN từ sketch camera đang chạy trên máy nạp.
 // Điền Wi-Fi và token trong bản sao riêng trước khi nạp. Không dùng khe microSD với cấu hình này.
@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <DHT.h>
+#include <Preferences.h>
 #include <WiFi.h>
 #include <time.h>
 #include <driver/rtc_io.h>
@@ -278,38 +279,57 @@ inline int nextCapture(String& id) {
 }
 
 struct LedSchedule {
-  int on = -1;
-  int off = -1;
+  uint32_t revision = 0;
+  uint16_t on = 0;
+  uint16_t off = 0;
+  uint8_t enabled = 0;
+
+  bool valid() const { return enabled <= 1 && on < 1440 && off < 1440 && on != off; }
+
+  bool operator==(const LedSchedule& other) const {
+    return revision == other.revision && on == other.on && off == other.off && enabled == other.enabled;
+  }
 };
 
-inline int getLed(uint32_t& revision, bool& on, LedSchedule& schedule) {
+struct LedCommand {
+  uint32_t revision = 0;
+  uint32_t changedAt = 0;
+  bool on = false;
+  LedSchedule schedule;
+};
+
+inline int getLed(LedCommand& command) {
   CameraResponse reply;
-  const int status = send("GET", "/led?schedule=1", nullptr, nullptr, 0, &reply);
+  const int status = send("GET", "/led?schedule=2", nullptr, nullptr, 0, &reply);
   if (status != 200) return status;
+
   JsonDocument data;
-  if (deserializeJson(data, reply.c_str()) || !data["revision"].is<uint32_t>() || !data["on"].is<int>()) {
+  if (deserializeJson(data, reply.c_str())) return HTTPC_ERROR_ENCODING;
+  const JsonObjectConst schedule = data["schedule"].as<JsonObjectConst>();
+  if (!data["revision"].is<uint32_t>() || !data["at"].is<uint32_t>() ||
+      !data["on"].is<uint8_t>() || !schedule["revision"].is<uint32_t>() ||
+      !schedule["on_min"].is<uint16_t>() || !schedule["off_min"].is<uint16_t>() ||
+      !schedule["enabled"].is<uint8_t>()) return HTTPC_ERROR_ENCODING;
+
+  const uint8_t on = data["on"];
+  const LedSchedule parsed = {schedule["revision"], schedule["on_min"], schedule["off_min"], schedule["enabled"]};
+  if (data["revision"].as<uint32_t>() > 2147483647UL || on > 1 || !parsed.valid()) {
     return HTTPC_ERROR_ENCODING;
   }
-  const uint32_t parsedRevision = data["revision"];
-  const int parsedOn = data["on"];
-  if (parsedRevision > 2147483647UL || (parsedOn != 0 && parsedOn != 1)) {
-    return HTTPC_ERROR_ENCODING;
-  }
-  revision = parsedRevision;
-  on = parsedOn == 1;
-  schedule = LedSchedule{};
-  const int onMinute = data["schedule"]["on_min"] | -1;
-  const int offMinute = data["schedule"]["off_min"] | -1;
-  if (onMinute >= 0 && onMinute < 1440 && offMinute >= 0 && offMinute < 1440 && onMinute != offMinute) {
-    schedule = {onMinute, offMinute};
-  }
+  command = {data["revision"], data["at"], on == 1, parsed};
   return 200;
 }
 
-inline int confirmLed(uint32_t revision, bool on) {
-  char json[64];
-  snprintf(json, sizeof(json), "{\"revision\":%lu,\"on\":%u}",
-           static_cast<unsigned long>(revision), on ? 1U : 0U);
+inline int confirmLed(const LedCommand& command, bool confirmSchedule) {
+  char json[88];
+  const auto revision = static_cast<unsigned long>(command.revision);
+  const unsigned on = command.on ? 1U : 0U;
+  if (confirmSchedule) {
+    snprintf(json, sizeof(json), "{\"revision\":%lu,\"on\":%u,\"schedule_revision\":%lu}",
+             revision, on, static_cast<unsigned long>(command.schedule.revision));
+  } else {
+    snprintf(json, sizeof(json), "{\"revision\":%lu,\"on\":%u}", revision, on);
+  }
   return send("POST", "/led", "application/json", reinterpret_cast<const uint8_t*>(json), strlen(json));
 }
 
@@ -329,11 +349,9 @@ inline bool retryable(int status) {
 
 // Wiring from the updated ESP32-CAM sketch. Do not use the SD card on these pins.
 constexpr int DHT_PIN = 13, LIGHT_PIN = 15, RAIN_PIN = 14, SOIL_PIN = 2;
-constexpr int TRAP_LED_PIN = 33, CAMERA_PWDN = 32;
-// External LED: IO12 -> series resistor -> LED -> GND. Keep IO12 low at reset.
-// GPIO12 is a boot strap pin; do not connect a circuit that pulls it high at startup.
-constexpr int REMOTE_LED_PIN = 12;
-constexpr bool REMOTE_LED_ACTIVE_HIGH = true;
+constexpr int TRAP_LED_PIN = 12, CAMERA_PWDN = 32;
+// Keep GPIO12 low at reset. Use an active-high driver for a powered lamp.
+constexpr bool TRAP_LED_ACTIVE_HIGH = true;
 constexpr int DARK_LEVEL = 1, WET_LEVEL = 0;
 constexpr uint32_t SENSOR_INTERVAL_MS = 10000, SOIL_INTERVAL_MS = 60000;
 constexpr uint32_t WIFI_RETRY_MS = 15000, LIGHT_DEBOUNCE_MS = 300;
@@ -384,51 +402,75 @@ struct ManualCapture {
 PendingPhoto photo;
 ManualCapture manual;
 uint32_t cameraPollDueAt = 0;
-uint32_t ledPollDueAt = 0, ledConfirmDueAt = 0, ledRevision = 0;
-bool ledApplied = false, ledOn = false;
+uint32_t ledPollDueAt = 0, ledConfirmDueAt = 0;
+bool ledOn = false, ledCommandSeen = false, ledScheduleSaved = false, ledScheduleAcknowledged = false;
+cloud::LedCommand ledCommand;
 cloud::LedSchedule ledSchedule;
-int64_t ledCheckedMinute = -1;
-uint32_t lastLedResponse = 0;
+Preferences ledPrefs;
+bool ledPrefsReady = false;
+constexpr char LED_STORAGE_KEY[] = "daily-v1";
 
-void applyOfflineLedSchedule(time_t now, bool wifi) {
-  if (now < MIN_VALID_TIME || ledSchedule.on < 0 || ledCheckedMinute < 0 ||
-      (wifi && millis() - lastLedResponse < 15000)) return;
-  const int64_t minute = now / 60;
-  if (minute <= ledCheckedMinute) {
-    ledCheckedMinute = minute;
+void restoreLedSchedule() {
+  ledPrefsReady = ledPrefs.begin("trap-led");
+  if (ledPrefsReady && ledPrefs.getBytesLength(LED_STORAGE_KEY) == sizeof(ledSchedule)) {
+    ledScheduleSaved = ledPrefs.getBytes(LED_STORAGE_KEY, &ledSchedule, sizeof(ledSchedule)) == sizeof(ledSchedule)
+      && ledSchedule.valid();
+    if (!ledScheduleSaved) ledSchedule = {};
+  }
+}
+
+void storeLedSchedule(const cloud::LedSchedule& next) {
+  if (ledScheduleSaved && next == ledSchedule) return;
+  if (!ledPrefsReady) ledPrefsReady = ledPrefs.begin("trap-led");
+  if (!ledPrefsReady || ledPrefs.putBytes(LED_STORAGE_KEY, &next, sizeof(next)) != sizeof(next)) {
+    Serial.println("LED GPIO12: unable to save schedule");
     return;
   }
+  ledSchedule = next;
+  ledScheduleSaved = true;
+  ledScheduleAcknowledged = false;
+  Serial.printf("LED GPIO12: schedule saved, revision %lu, %s\n",
+                static_cast<unsigned long>(next.revision), next.enabled ? "enabled" : "disabled");
+}
+
+bool trapLedState(time_t now, const cloud::LedSchedule& schedule, bool requested, uint32_t changedAt) {
+  if (!schedule.enabled) return requested;
+  if (now < MIN_VALID_TIME) return false;
+  const int64_t minute = now / 60;
   const int localMinute = static_cast<int>((minute + 420) % 1440);
-  const int sinceOn = (localMinute - ledSchedule.on + 1440) % 1440;
-  const int sinceOff = (localMinute - ledSchedule.off + 1440) % 1440;
-  const int64_t edge = minute - min(sinceOn, sinceOff);
-  if (edge > ledCheckedMinute) {
-    ledOn = sinceOn < sinceOff;
-    digitalWrite(REMOTE_LED_PIN, ledOn == REMOTE_LED_ACTIVE_HIGH ? HIGH : LOW);
-    Serial.printf("LED IO12 %s (offline schedule)\n", ledOn ? "ON" : "OFF");
-  }
-  ledCheckedMinute = minute;
+  const int sinceOn = (localMinute - schedule.on + 1440) % 1440;
+  const int sinceOff = (localMinute - schedule.off + 1440) % 1440;
+  const int64_t edge = (minute - min(sinceOn, sinceOff)) * 60;
+  return edge > changedAt ? sinceOn < sinceOff : requested;
+}
+
+void applyTrapLed(time_t now) {
+  const bool on = trapLedState(now, ledSchedule, ledCommand.on, ledCommand.changedAt);
+  if (on == ledOn) return;
+  ledOn = on;
+  digitalWrite(TRAP_LED_PIN, on == TRAP_LED_ACTIVE_HIGH ? HIGH : LOW);
+  Serial.printf("LED GPIO12 %s\n", on ? "ON" : "OFF");
 }
 
 void pollRemoteLed() {
   if (static_cast<int32_t>(millis() - ledPollDueAt) < 0) return;
-  uint32_t revision;
-  bool on;
-  const int status = cloud::getLed(revision, on, ledSchedule);
+  cloud::LedCommand next;
+  const int status = cloud::getLed(next);
   ledPollDueAt = millis() + (status == 200 ? 5000 : 15000);
   if (status != 200) return;
-  lastLedResponse = millis();
-  ledCheckedMinute = time(nullptr) / 60;
-  const bool changed = !ledApplied || revision != ledRevision || on != ledOn;
-  digitalWrite(REMOTE_LED_PIN, on == REMOTE_LED_ACTIVE_HIGH ? HIGH : LOW);
-  ledApplied = true;
-  ledRevision = revision;
-  ledOn = on;
-  if (changed || static_cast<int32_t>(millis() - ledConfirmDueAt) >= 0) {
-    const int ack = cloud::confirmLed(revision, on);
+
+  const bool changed = !ledCommandSeen || next.revision != ledCommand.revision;
+  ledCommand = next;
+  ledCommandSeen = true;
+  storeLedSchedule(next.schedule);
+  applyTrapLed(time(nullptr));
+
+  const bool confirmSchedule = ledScheduleSaved && next.schedule == ledSchedule && !ledScheduleAcknowledged;
+  if (ledOn == next.on && (changed || confirmSchedule || static_cast<int32_t>(millis() - ledConfirmDueAt) >= 0)) {
+    const int ack = cloud::confirmLed(next, confirmSchedule);
+    if (ack == 200 && confirmSchedule) ledScheduleAcknowledged = true;
     ledConfirmDueAt = millis() + (ack == 200 ? 20000 : 5000);
-    if (ack == 409) ledPollDueAt = millis();
-    Serial.printf("LED IO12 %s, confirm HTTP %d\n", on ? "ON" : "OFF", ack);
+    Serial.printf("LED GPIO12 %s, confirm HTTP %d\n", ledOn ? "ON" : "OFF", ack);
   }
 }
 
@@ -485,7 +527,6 @@ void trapTask(void*) {
     }
     portEXIT_CRITICAL(&trapLock);
 
-    digitalWrite(TRAP_LED_PIN, stableDark && !wet ? LOW : HIGH);
     vTaskDelay(pdMS_TO_TICKS(50));
   }
 }
@@ -879,7 +920,7 @@ void begin() {
     return;
   }
   enabled = true;
-  Serial.println("PTIT CAM + PUMP v5: relay GPIO4, rain 1=dry 0=wet, LED schedule");
+  Serial.println("PTIT CAM + PUMP v6: relay GPIO4, rain 1=dry 0=wet, trap LED GPIO12");
 }
 
 const char* stateName(State state) {
@@ -987,8 +1028,9 @@ void setup() {
   Serial.begin(115200);
   rtc_gpio_hold_dis(GPIO_NUM_12);
   rtc_gpio_deinit(GPIO_NUM_12);
-  digitalWrite(REMOTE_LED_PIN, REMOTE_LED_ACTIVE_HIGH ? LOW : HIGH);
-  pinMode(REMOTE_LED_PIN, OUTPUT);
+  pinMode(TRAP_LED_PIN, OUTPUT);
+  digitalWrite(TRAP_LED_PIN, TRAP_LED_ACTIVE_HIGH ? LOW : HIGH);
+  restoreLedSchedule();
   WiFi.persistent(false);
   rtc_gpio_hold_dis(GPIO_NUM_32);
   rtc_gpio_deinit(GPIO_NUM_32);
@@ -996,8 +1038,8 @@ void setup() {
   rtc_gpio_deinit(GPIO_NUM_4);
   rtc_gpio_hold_dis(GPIO_NUM_33);
   rtc_gpio_deinit(GPIO_NUM_33);
-  pinMode(TRAP_LED_PIN, OUTPUT);
-  digitalWrite(TRAP_LED_PIN, HIGH);
+  gpio_set_level(GPIO_NUM_33, 1);
+  gpio_set_direction(GPIO_NUM_33, GPIO_MODE_OUTPUT);
   pump::begin();
   pinMode(CAMERA_PWDN, OUTPUT);
   digitalWrite(CAMERA_PWDN, HIGH);
@@ -1030,12 +1072,12 @@ void setup() {
 }
 
 void loop() {
+  applyTrapLed(time(nullptr));
   bool wifi = networkEnabled && maintainWiFi();
   time_t now = time(nullptr);
   bool ready = wifi && now >= MIN_VALID_TIME;
   if (ready) pump::poll();
   else pump::connectionLost("POLL_FAILED");
-  applyOfflineLedSchedule(now, wifi);
 
   portENTER_CRITICAL(&trapLock);
   bool photoDue = capturePending;
