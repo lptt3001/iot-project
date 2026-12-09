@@ -64,12 +64,17 @@ String _runDetail(Json run, Object? state, {required bool waterTracked}) {
     if (run['stop_requested_at'] != null)
       'Yêu cầu dừng lúc ${timeLabel(run['stop_requested_at'])}',
     ...reasons,
-    if (run['actual_on_ms'] case final num ms) 'Relay bật $ms ms',
+    if (run['actual_on_ms'] case final num ms)
+      'Relay bật $ms ms'
+    else if (run['observed_on_ms'] case final num ms when ms > 0)
+      'Đã ghi ${(ms / 1000).toStringAsFixed(1)} giây chạy',
     if (waterTracked)
       if (run['water_ml'] case final num ml)
         '${ml.toStringAsFixed(1)} mL'
+      else if (run['estimated_water_ml'] case final num ml)
+        'Đã trừ tạm ${ml.toStringAsFixed(1)} mL'
       else if (!_activeRunStates.contains(state))
-        'Lượng nước chưa xác định',
+        'Chưa trừ nước vì thiếu thời gian chạy hoặc hiệu chuẩn',
   ].join(' · ');
 }
 

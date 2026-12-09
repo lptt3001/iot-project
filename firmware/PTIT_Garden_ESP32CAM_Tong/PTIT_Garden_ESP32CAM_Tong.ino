@@ -876,7 +876,11 @@ void monitor(void*) {
 
 Run current() {
   portENTER_CRITICAL(&lock);
-  const Run status = run;
+  Run status = run;
+  if (status.state == State::running) {
+    const auto measuredUs = min(esp_timer_get_time(), status.deadlineUs) - status.startedUs;
+    status.actualOnMs = static_cast<uint32_t>(measuredUs / 1000);
+  }
   portEXIT_CRITICAL(&lock);
   return status;
 }
@@ -920,7 +924,7 @@ void begin() {
     return;
   }
   enabled = true;
-  Serial.println("PTIT CAM + PUMP v6: relay GPIO4, rain 1=dry 0=wet, trap LED GPIO12");
+  Serial.println("PTIT CAM + PUMP v7: relay GPIO4, rain 1=dry 0=wet, trap LED GPIO12");
 }
 
 const char* stateName(State state) {
@@ -945,6 +949,7 @@ void poll() {
   JsonDocument request;
   request["state"] = stateName(report.state);
   if (!runId.isEmpty()) request["id"] = runId;
+  if (report.state == State::running) request["elapsed_on_ms"] = report.actualOnMs;
   if (report.state == State::completed || report.state == State::stopped) {
     request["actual_on_ms"] = report.actualOnMs;
     if (report.reason) request["reason_code"] = report.reason;
@@ -1026,6 +1031,9 @@ void poll() {
 
 void setup() {
   Serial.begin(115200);
+  const auto resetReason = esp_reset_reason();
+  Serial.printf("ESP32 reset reason: %d%s\n", static_cast<int>(resetReason),
+                resetReason == ESP_RST_BROWNOUT ? " (brownout)" : "");
   rtc_gpio_hold_dis(GPIO_NUM_12);
   rtc_gpio_deinit(GPIO_NUM_12);
   pinMode(TRAP_LED_PIN, OUTPUT);

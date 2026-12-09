@@ -78,7 +78,11 @@ static void monitorRelay(void*) {
 
 static RunReport snapshot() {
   portENTER_CRITICAL(&relayLock);
-  const RunReport report = run;
+  RunReport report = run;
+  if (report.state == RelayState::running) {
+    const auto measuredUs = min(esp_timer_get_time(), report.deadlineUs) - report.startedUs;
+    report.actualOnMs = static_cast<uint32_t>(measuredUs / 1000);
+  }
   portEXIT_CRITICAL(&relayLock);
   return report;
 }
@@ -124,6 +128,7 @@ static bool exchange(const RunReport& report, JsonDocument& reply) {
   JsonDocument request;
   request["state"] = stateName(report.state);
   if (runId.length()) request["id"] = runId;
+  if (report.state == RelayState::running) request["elapsed_on_ms"] = report.actualOnMs;
   if (report.state == RelayState::completed || report.state == RelayState::stopped) {
     request["actual_on_ms"] = report.actualOnMs;
     if (report.reason) request["reason_code"] = report.reason;

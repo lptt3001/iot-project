@@ -35,13 +35,15 @@ Mở <http://localhost:8791/login>. Tài khoản demo là `garden`, mật khẩu
 
 ## ESP32-CAM dùng một file tổng
 
-Mở [sketch tổng v6](../firmware/PTIT_Garden_ESP32CAM_Tong/PTIT_Garden_ESP32CAM_Tong.ino) trong Arduino IDE và chọn **AI Thinker ESP32-CAM**. Cài ArduinoJson 7, DHT sensor library và Adafruit Unified Sensor. Điền tên và mật khẩu Wi-Fi, token trạm và token bộ bơm trong bản sao riêng. Địa chỉ Worker và mã trạm có thể sửa theo hệ thống của nhóm.
+Mở [sketch tổng v7](../firmware/PTIT_Garden_ESP32CAM_Tong/PTIT_Garden_ESP32CAM_Tong.ino) trong Arduino IDE và chọn **AI Thinker ESP32-CAM**. Cài ArduinoJson 7, DHT sensor library và Adafruit Unified Sensor. Điền tên và mật khẩu Wi-Fi, token trạm và token bộ bơm trong bản sao riêng. Địa chỉ Worker và mã trạm có thể sửa theo hệ thống của nhóm.
 
-Sketch dùng GPIO4 cho relay, GPIO14 cho cảm biến mưa (`1` khô, `0` ướt) và GPIO2 cho cảm biến đất. GPIO4 cũng điều khiển đèn flash trắng trên bo. Sau khi nạp, mở Serial Monitor ở 115200 baud và tìm dòng `PTIT CAM + PUMP v6`.
+Sketch dùng GPIO4 cho relay, GPIO14 cho cảm biến mưa (`1` khô, `0` ướt) và GPIO2 cho cảm biến đất. GPIO4 cũng điều khiển đèn flash trắng trên bo. Sau khi nạp, mở Serial Monitor ở 115200 baud và tìm dòng `PTIT CAM + PUMP v7`.
 
 Đèn bẫy nối GPIO12, mặc định kích mức cao. Với LED nhỏ, nối GPIO12 qua điện trở hạn dòng đến LED rồi về GND. Với đèn dùng nguồn riêng, dùng mạch công suất tương thích tín hiệu 3,3 V và giữ GPIO12 ở mức thấp khi khởi động. Đèn đỏ trên bo được giữ tắt.
 
 Đặt lịch trong **Camera & nhận diện → Hẹn giờ đèn bẫy**. Chờ web báo **ESP32 đã lưu lịch**, rồi tắt Wi-Fi nhưng giữ nguồn ESP32 để kiểm tra cả giờ bật và giờ tắt. Lịch vẫn lưu sau khi mất nguồn. Sau khi cấp nguồn lại, ESP32 cần đồng bộ giờ trước khi chạy lịch nếu đồng hồ đã mất giờ.
+
+V7 gửi thời gian relay đã bật cùng các lần báo đang chạy. Nếu trạm khởi động lại giữa lượt, web trừ tạm theo mốc đã gửi và thay bằng số cuối cùng nếu thiết bị gửi được báo cáo kết thúc. Dòng `ESP32 reset reason` trong Serial Monitor giúp kiểm tra nguyên nhân khởi động lại.
 
 ## Chạy đúng firmware trên Wokwi
 

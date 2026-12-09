@@ -15,7 +15,7 @@ function fixture(t) {
   db.exec("PRAGMA foreign_keys=ON");
   for (const file of [
     "schema", "alerts", "auth", "register", "plant-health", "pwa", "mobile-push", "spray-policy",
-    "pump-water-safety", "rain-do-active-low", "rain-check-on-spray", "led", "device-schedules", "led-schedule-sync", "spray-history-samples", "camera-requests", "automation", "telegram", "telegram-pairing",
+    "pump-water-safety", "rain-do-active-low", "rain-check-on-spray", "pump-runtime-estimates", "led", "device-schedules", "led-schedule-sync", "spray-history-samples", "camera-requests", "automation", "telegram", "telegram-pairing",
     "station-startups", "telegram-recipients",
   ]) {
     db.exec(readFileSync(new URL(`../infra/cloudflare/${file}.sql`, import.meta.url), "utf8"));
@@ -380,6 +380,43 @@ test("Water ledger uses measured relay time, tracks shared tanks and deduplicate
   await f.poll({ state: "completed", id: legacy.id });
   water = (await f.pumps()).water;
   assert.equal(water.refill.unresolved_runs, 2);
+});
+
+test("A missing pump report deducts measured progress and a late report replaces the estimate", async t => {
+  const f = await pumpFixture(t);
+  await f.refill({ initial_ml: 500, low_ml: 400 });
+  await f.calibrate({ standard_ms: 10000, samples_ml: [100] });
+  await f.sample(1);
+  assert.equal((await f.start("spray", 30)).status, 200);
+  const { id } = await f.poll({ state: "idle" });
+  const invalid = await f.call("/device/v1/station-001/pumps/poll", {
+    token: f.env.PUMP_DEVICE_TOKEN, method: "POST", body: { state: "running", id, elapsed_on_ms: -1 },
+  });
+  assert.equal(invalid.status, 422);
+  f.advance(12000);
+  await f.poll({ state: "running", id, elapsed_on_ms: 12000 });
+  await f.poll({ state: "running", id, elapsed_on_ms: 11000 });
+  assert.equal((await f.pumps()).water.remaining_ml, 500);
+
+  f.advance(29000);
+  await f.poll({ state: "idle" });
+  const expired = await f.pumps();
+  assert.equal(expired.spray[0].state, "expired");
+  assert.equal(expired.spray[0].observed_on_ms, 12000);
+  assert.equal(expired.spray[0].water_ml, null);
+  assert.equal(expired.spray[0].estimated_water_ml, 120);
+  assert.equal(expired.water.remaining_ml, 380);
+  assert.equal(expired.water.needs_reconciliation, true);
+  assert.equal(f.db.prepare("SELECT count(*) AS total FROM pump_events").get().total, 1);
+
+  await f.poll({ state: "stopped", id, actual_on_ms: 18000, reason_code: "POLL_FAILED" });
+  await f.poll({ state: "stopped", id, actual_on_ms: 18000, reason_code: "POLL_FAILED" });
+  const final = await f.pumps();
+  assert.equal(final.spray[0].water_ml, 180);
+  assert.equal(final.spray[0].estimated_water_ml, null);
+  assert.equal(final.water.remaining_ml, 320);
+  assert.equal(final.water.needs_reconciliation, false);
+  assert.equal(f.db.prepare("SELECT count(*) AS total FROM pump_events").get().total, 1);
 });
 
 test("Manual bottle levels accept 0–500 mL, keep tank settings and set the basis for future usage", async t => {

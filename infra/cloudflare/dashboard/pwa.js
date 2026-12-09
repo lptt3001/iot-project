@@ -221,9 +221,11 @@
         if (reason) detail.push(reason);
       }
       if (row.actual_on_ms != null) detail.push(`Relay bật ${row.actual_on_ms} ms`);
+      else if (row.observed_on_ms > 0) detail.push(`Đã ghi ${ml.format(row.observed_on_ms / 1000)} giây chạy`);
       if (mode === "spray" || latest.water?.refill?.shared) {
         if (row.water_ml != null) detail.push(`${ml.format(row.water_ml)} mL`);
-        else if (!activeStates.has(row.state)) detail.push("Lượng nước chưa xác định");
+        else if (row.estimated_water_ml != null) detail.push(`Đã trừ tạm ${ml.format(row.estimated_water_ml)} mL`);
+        else if (!activeStates.has(row.state)) detail.push("Chưa trừ nước vì thiếu thời gian chạy hoặc hiệu chuẩn");
       }
       item.textContent = detail.join(" · ");
       return item;

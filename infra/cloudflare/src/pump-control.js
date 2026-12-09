@@ -38,7 +38,8 @@ export async function readPumps(env) {
   const [, controller, irrigation, spray] = await db.batch([
     expirePumps(db, now),
     db.prepare("SELECT seen_at FROM pump_controller WHERE id=1"),
-    ...["irrigation", "spray"].map(mode => db.prepare(`SELECT r.*,d.alert_id,${RUN_WATER_ML} AS water_ml
+    ...["irrigation", "spray"].map(mode => db.prepare(`SELECT r.*,d.alert_id,${RUN_WATER_ML} AS water_ml,
+      CASE WHEN u.used_ml IS NULL THEN u.estimated_ml END AS estimated_water_ml
       FROM pump_runs r LEFT JOIN spray_decisions d ON d.run_id=r.id
       LEFT JOIN pump_water_usage u ON u.run_id=r.id
       WHERE r.mode=? ORDER BY r.requested_at DESC,r.rowid DESC LIMIT 20`).bind(mode)),
@@ -97,6 +98,8 @@ export async function pollPumps(env, body, fail) {
       (body.state !== "idle" && !/^[a-f0-9-]{36}$/.test(body.id ?? "")) ||
       (body.actual_on_ms !== undefined && (!terminal || !Number.isInteger(body.actual_on_ms) ||
         body.actual_on_ms < 0 || body.actual_on_ms > 60000)) ||
+      (body.elapsed_on_ms !== undefined && (body.state !== "running" || !Number.isInteger(body.elapsed_on_ms) ||
+        body.elapsed_on_ms < 0 || body.elapsed_on_ms > 30000)) ||
       (body.reason_code !== undefined && (body.state !== "stopped" || !DEVICE_REASONS.includes(body.reason_code)))) {
     throw fail(422, "Phản hồi bộ điều khiển không hợp lệ.");
   }
@@ -107,8 +110,10 @@ export async function pollPumps(env, body, fail) {
   if (!terminal) sync.push(enforceSprayGuard(db, now, demoEnabled(env)));
   if (body.state === "running") {
     const results = await db.batch([...sync, db.prepare(`UPDATE pump_runs
-      SET state=CASE WHEN state='claimed' THEN 'running' ELSE state END,started_at=coalesce(started_at,?)
-      WHERE id=? AND state IN ('claimed','running','stopping') RETURNING state,reason_code`).bind(now, body.id)]);
+      SET state=CASE WHEN state='claimed' THEN 'running' ELSE state END,started_at=coalesce(started_at,?),
+        observed_on_ms=nullif(max(coalesce(observed_on_ms,0),min(?,seconds*1000)),0)
+      WHERE id=? AND state IN ('claimed','running','stopping') RETURNING state,reason_code`)
+        .bind(now, body.elapsed_on_ms ?? 0, body.id)]);
     const run = results.at(-1).results[0];
     if (run?.state === "running") return { action: "continue" };
     return { action: "stop", reason_code: run?.reason_code ?? "DEVICE_UNCONFIRMED" };

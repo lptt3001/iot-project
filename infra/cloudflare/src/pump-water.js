@@ -10,6 +10,7 @@ export async function readWater(db) {
   const [fill, calibration] = await db.batch([
     db.prepare(`SELECT f.id,f.initial_ml,f.low_ml,f.shared,f.created_at,
       coalesce(sum(u.used_ml),0) AS known_used_ml,
+      coalesce(sum(CASE WHEN u.used_ml IS NULL THEN u.estimated_ml END),0) AS estimated_used_ml,
       count(CASE WHEN u.used_ml IS NULL AND r.state IN ('completed','stopped','expired') THEN 1 END) AS unresolved_runs
       FROM pump_refills f LEFT JOIN pump_water_usage u ON u.refill_id=f.id
       LEFT JOIN pump_runs r ON r.id=u.run_id WHERE f.rowid=(SELECT max(rowid) FROM pump_refills)
@@ -19,7 +20,7 @@ export async function readWater(db) {
   ]);
   const refill = fill.results[0] ?? null;
   const standard = calibration.results[0] ?? null;
-  const remaining = refill ? Math.max(0, refill.initial_ml - refill.known_used_ml) : null;
+  const remaining = refill ? Math.max(0, refill.initial_ml - refill.known_used_ml - refill.estimated_used_ml) : null;
   return {
     refill, calibration: standard, remaining_ml: remaining,
     remaining_runs: remaining !== null && standard ? Math.floor(remaining / standard.average_ml) : null,

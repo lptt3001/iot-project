@@ -40,8 +40,10 @@ export async function sprayDecision(env, id, account) {
     CAST((${ELIGIBLE} AND i.image_id IS NOT NULL) AS INTEGER) AS eligible,
     d.decision,d.decided_at,d.decided_by,d.run_id,
     r.state AS run_state,r.claimed_at,r.started_at,r.stop_requested_at,r.ended_at,r.reason_code,
-    r.rain_message_id,r.actual_on_ms,r.device_outcome,r.device_reason_code,r.device_reported_at,
-    ${RUN_WATER_ML} AS water_ml,b.reason_code AS automatic_block_reason
+    r.rain_message_id,r.actual_on_ms,r.observed_on_ms,r.device_outcome,r.device_reason_code,r.device_reported_at,
+    ${RUN_WATER_ML} AS water_ml,
+    CASE WHEN u.used_ml IS NULL THEN u.estimated_ml END AS estimated_water_ml,
+    b.reason_code AS automatic_block_reason
     FROM plant_health_alerts a LEFT JOIN images i ON i.image_id=a.image_id
     LEFT JOIN spray_decisions d ON d.alert_id=a.id LEFT JOIN pump_runs r ON r.id=d.run_id
     LEFT JOIN pump_water_usage u ON u.run_id=r.id

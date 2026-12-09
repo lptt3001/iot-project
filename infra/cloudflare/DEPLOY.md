@@ -28,6 +28,8 @@ Sau các schema bơm và đèn, áp dụng `device-schedules.sql` trước khi t
 
 Sau `pump-water-safety.sql`, áp dụng lần lượt `rain-do-active-low.sql` và `rain-check-on-spray.sql` trước khi triển khai Worker. Trạng thái bơm và chi tiết cảnh báo chỉ báo rằng mưa sẽ được kiểm tra khi gửi lệnh. Worker kiểm tra mưa lúc tạo, giao và theo dõi một lượt phun đang hoạt động. Duyệt cảnh báo và phun tự động cần mẫu mới nhất có `rain_do_active_low: true` và `rain_do: 1` (khô) trong vòng 30 giây. Nút phun tay cũng mở khi chưa có số đo hợp lệ để người vận hành xác nhận tại chỗ. Mẫu mới nhất báo ướt, hoặc mẫu ướt còn hạn chưa có mẫu rõ ràng mới hơn, tiếp tục chặn phun tay. `rain_do: 0` nghĩa là ướt. Mẫu cũ thiếu cờ được ghi là chưa xác định. Cờ cũ `rain_do_active_high` chỉ dùng để quy đổi số đo khi hiển thị. Chỉ bật `SPRAY_WATER_DEMO=1` khi thử với nước sạch và đã kiểm tra dây mưa. Trạm điều khiển relay cũng đọc cảm biến tại chỗ. Khi mất kết nối và sau khi được giao, lịch sử có thể ghi “Mất xác nhận”; báo cáo đến muộn cập nhật kết quả riêng trên chính lượt đó.
 
+Áp dụng `pump-runtime-estimates.sql` một lần sau schema bơm và trước khi triển khai Worker mới. Firmware v7 gửi `elapsed_on_ms` cùng trạng thái đang chạy. Khi thiếu báo cáo cuối, sổ bình có thể tạm trừ theo mốc gần nhất với hiệu chuẩn tuyến tính. Báo cáo cuối sẽ thay thế khoản tạm trừ trên cùng mã lượt.
+
 | API | Nội dung |
 | --- | --- |
 | `GET /api/pumps`, `GET /api/alerts/{id}/spray` | `spray_guard` mô tả mẫu mưa; kết quả lượt có thời điểm giao/chạy/yêu cầu dừng, kết quả thiết bị và `actual_on_ms` nếu đã đo. |

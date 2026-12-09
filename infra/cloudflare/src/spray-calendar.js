@@ -24,8 +24,9 @@ export async function sprayCalendar(db, { month, endDay }, fail) {
     db.prepare(`WITH levels AS (
       SELECT f.id,f.created_at AS at,f.initial_ml AS ml,
         max(0,coalesce(previous.initial_ml,0) - coalesce((
-          SELECT sum(u.used_ml) FROM pump_water_usage u JOIN pump_runs r ON r.id=u.run_id
-          WHERE u.refill_id=previous.id AND r.device_reported_at<=f.created_at
+          SELECT sum(CASE WHEN r.device_reported_at<=f.created_at AND u.used_ml IS NOT NULL THEN u.used_ml
+            WHEN r.ended_at<=f.created_at THEN u.estimated_ml END)
+          FROM pump_water_usage u JOIN pump_runs r ON r.id=u.run_id WHERE u.refill_id=previous.id
         ),0)) AS previous_ml
       FROM pump_refills f LEFT JOIN pump_refills previous ON previous.rowid=(
         SELECT max(p.rowid) FROM pump_refills p WHERE p.rowid<f.rowid
