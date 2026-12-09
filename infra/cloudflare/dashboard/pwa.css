@@ -56,6 +56,25 @@
 .spray-side-stack { grid-area: side; display: grid; gap: 18px; min-width: 0; }
 .spray-layout > [data-device-schedule="spray"] { grid-area: timed; margin-bottom: 0; }
 .spray-layout > .spray-history { grid-area: history; margin-bottom: 0; }
+.spray-demo-banner {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  max-width: 1152px; margin-bottom: 18px; padding: 13px 16px;
+  border: 1px solid #d7e6dc; border-radius: 9px; background: #edf5ef; color: #29523e;
+}
+.spray-demo-banner p { margin-top: 3px; }
+[data-spray-demo] .spray-layout {
+  grid-template: "history side" auto / minmax(0, 620px) minmax(236px, 414px);
+}
+[data-spray-demo] :is(.spray-bottle-slider, .spray-bottle-actions) { display: none; }
+.spray-demo-entry {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 10px;
+  align-items: center; font-variant-numeric: tabular-nums;
+}
+.spray-demo-entry strong { display: flex; align-items: center; gap: 7px; }
+.spray-demo-entry time { grid-column: 1 / -1; color: #4e695a; }
+.spray-demo-entry .refill { color: #a26329; }
+.spray-demo-entry .spray { color: #26715c; }
+.spray-demo-entry strong::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .spray-bottle-panel {
   min-width: 0;
   padding: clamp(16px, 2vw, 24px);
@@ -274,6 +293,7 @@
 .spray-bottle-note { margin-top: 12px; font-size: 12px; color: #4e695a; }
 @media (max-width: 750px) {
   .spray-layout { grid-template: "pump" auto "side" auto "water" auto "timed" auto "history" auto / minmax(0, 1fr); }
+  [data-spray-demo] .spray-layout { grid-template: "side" auto "history" auto / minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   .spray-bottle-liquid { transition: none; }

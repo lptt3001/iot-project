@@ -85,11 +85,15 @@ for (const form of [loginForm, registerForm]) {
         return;
       }
       if (!registering && response.ok && result?.ok) {
-        const alertId = new URL(location.href).searchParams.get('alert');
+        const parameters = new URLSearchParams(location.search);
+        const alertId = parameters.get('alert');
         const target = new URL('/' + location.hash, location.origin);
         if (alertId && /^[a-zA-Z0-9-]{1,100}$/.test(alertId)) {
           target.searchParams.set('alert', alertId);
           target.hash = 'alerts';
+        } else if (parameters.get('spray-demo') === '1') {
+          target.searchParams.set('spray-demo', '1');
+          target.hash = 'spray';
         }
         location.replace(target);
         return;

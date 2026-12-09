@@ -541,6 +541,10 @@ test("Android account permissions, FCM test, alert delivery and detail", async t
   const { db, env, call, login, pest } = fixture(t);
   assert.equal((await call("/api/dashboard")).status, 401);
   assert.equal((await call("/api/mobile-push")).status, 401);
+  const demoRedirect = await call("/?spray-demo=1");
+  assert.equal(demoRedirect.status, 302);
+  assert.equal(demoRedirect.headers.get("Location"), "/login?spray-demo=1");
+  assert.equal((await call("/?alert=a123&spray-demo=1")).headers.get("Location"), "/login?alert=a123");
   const admin = await login({ username: "garden", password: env.DASHBOARD_PASSWORD });
   const memberLogin = { username: "gardener", password: "local-test-member-password" };
   assert.equal((await call("/api/register", { method: "POST", body: memberLogin })).status, 201);

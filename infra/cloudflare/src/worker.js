@@ -555,8 +555,10 @@ async function handle(request, env, ctx) {
   } catch (error) {
     if (pathname === "/" && error instanceof DashboardAuthError && error.status === 401) {
       const id = url.searchParams.get("alert");
-      const location = id && /^[a-zA-Z0-9-]{1,100}$/.test(id) ? `/login?alert=${encodeURIComponent(id)}` : "/login";
-      return new Response(null, { status: 302, headers: { ...HEADERS, Location: location } });
+      const target = new URL("/login", url);
+      if (id && /^[a-zA-Z0-9-]{1,100}$/.test(id)) target.searchParams.set("alert", id);
+      else if (url.searchParams.get("spray-demo") === "1") target.searchParams.set("spray-demo", "1");
+      return new Response(null, { status: 302, headers: { ...HEADERS, Location: target.pathname + target.search } });
     }
     throw error;
   }
