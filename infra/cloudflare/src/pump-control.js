@@ -111,9 +111,10 @@ export async function pollPumps(env, body, fail) {
   if (body.state === "running") {
     const results = await db.batch([...sync, db.prepare(`UPDATE pump_runs
       SET state=CASE WHEN state='claimed' THEN 'running' ELSE state END,started_at=coalesce(started_at,?),
+        last_running_at=max(coalesce(last_running_at,0),?),
         observed_on_ms=nullif(max(coalesce(observed_on_ms,0),min(?,seconds*1000)),0)
       WHERE id=? AND state IN ('claimed','running','stopping') RETURNING state,reason_code`)
-        .bind(now, body.elapsed_on_ms ?? 0, body.id)]);
+        .bind(now, now, body.elapsed_on_ms ?? 0, body.id)]);
     const run = results.at(-1).results[0];
     if (run?.state === "running") return { action: "continue" };
     return { action: "stop", reason_code: run?.reason_code ?? "DEVICE_UNCONFIRMED" };

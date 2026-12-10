@@ -131,26 +131,10 @@
   function waterSummary(water) {
     if (!water?.refill || !water.calibration) return "Chưa đủ dữ liệu. Hãy ghi lần châm và hiệu chuẩn phun.";
     const status = [`Còn khoảng ${ml.format(water.remaining_ml)} mL · ${water.remaining_runs} lượt chuẩn`];
-    if (water.needs_reconciliation) status.push("Cần đối chiếu lượng nước của lượt chưa rõ");
-    if (water.low) status.push("Sắp hết nước");
-    return status.join(" · ");
-  }
-
-  function runLabel(row) {
-    if (row.state === "expired" && row.claimed_at != null) {
-      return row.device_outcome
-        ? `Hết hạn · xác nhận muộn: ${row.device_outcome === "completed" ? "hoàn thành" : "đã dừng"}`
-        : "Mất xác nhận từ thiết bị";
+    if (water.calibration.linear) {
+      const rate = water.calibration.average_ml * 1000 / water.calibration.standard_ms;
+      status.push(`Tự trừ khoảng ${ml.format(rate)} mL/giây relay bật`);
     }
-    if (row.state === "stopped" && !row.device_outcome) {
-      return row.water_ml === 0 ? "Đã hủy trước khi giao" : "Đã dừng";
-    }
-    return labels[row.state] ?? row.state;
-  }
-
-  function waterSummary(water) {
-    if (!water?.refill || !water.calibration) return "Chưa đủ dữ liệu. Hãy ghi lần châm và hiệu chuẩn phun.";
-    const status = [`Còn khoảng ${ml.format(water.remaining_ml)} mL · ${water.remaining_runs} lượt chuẩn`];
     if (water.needs_reconciliation) status.push("Cần đối chiếu lượng nước của lượt chưa rõ");
     if (water.low) status.push("Sắp hết nước");
     return status.join(" · ");
@@ -222,6 +206,10 @@
       }
       if (row.actual_on_ms != null) detail.push(`Relay bật ${row.actual_on_ms} ms`);
       else if (row.observed_on_ms > 0) detail.push(`Đã ghi ${ml.format(row.observed_on_ms / 1000)} giây chạy`);
+      else if (row.estimated_water_ml != null && row.last_running_at > row.started_at) {
+        const seconds = Math.min(row.seconds, (row.last_running_at - row.started_at) / 1000);
+        detail.push(`Ước tính ${ml.format(seconds)} giây từ các lần trạm báo đang chạy`);
+      }
       if (mode === "spray" || latest.water?.refill?.shared) {
         if (row.water_ml != null) detail.push(`${ml.format(row.water_ml)} mL`);
         else if (row.estimated_water_ml != null) detail.push(`Đã trừ tạm ${ml.format(row.estimated_water_ml)} mL`);
@@ -279,7 +267,7 @@
     const data = new FormData(form);
     const body = adjusting ? { remaining_ml: bottleDraft } :
       { mode: data.get("mode"), standard_ms: Number(data.get("seconds")) * 1000,
-        samples_ml: [Number(data.get("sample"))], linear: data.has("linear") };
+        samples_ml: [Number(data.get("sample"))], linear: true };
     const payload = JSON.stringify(body);
     if (waterRequests.get(form)?.payload !== payload) {
       waterRequests.set(form, { payload, id: crypto.randomUUID() });

@@ -124,7 +124,7 @@ UPDATE observation_rules SET parameters=json_set(parameters,'$.hold_minutes',1)
                            cwd=CLOUD, env=environment, check=True, stdout=subprocess.DEVNULL)
             (STATE / 'schema-ready').touch()
         for migration in (
-            'pump-water-safety', 'rain-do-active-low', 'rain-check-on-spray', 'pump-runtime-estimates',
+            'pump-water-safety', 'rain-do-active-low', 'rain-check-on-spray', 'pump-runtime-estimates', 'pump-legacy-runtime',
             'device-schedules', 'led-schedule-sync', 'retire-spray-schedules', 'spray-history-samples',
             'garden-irrigation', 'fruit-irrigation',
         ):

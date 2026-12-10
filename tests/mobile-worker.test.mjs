@@ -15,7 +15,7 @@ function fixture(t) {
   db.exec("PRAGMA foreign_keys=ON");
   for (const file of [
     "schema", "alerts", "auth", "register", "plant-health", "pwa", "mobile-push", "spray-policy",
-    "pump-water-safety", "rain-do-active-low", "rain-check-on-spray", "pump-runtime-estimates", "led", "device-schedules", "led-schedule-sync", "spray-history-samples", "camera-requests", "automation", "telegram", "telegram-pairing",
+    "pump-water-safety", "rain-do-active-low", "rain-check-on-spray", "pump-runtime-estimates", "pump-legacy-runtime", "led", "device-schedules", "led-schedule-sync", "spray-history-samples", "camera-requests", "automation", "telegram", "telegram-pairing",
     "station-startups", "telegram-recipients",
   ]) {
     db.exec(readFileSync(new URL(`../infra/cloudflare/${file}.sql`, import.meta.url), "utf8"));
@@ -420,6 +420,38 @@ test("A missing pump report deducts measured progress and a late report replaces
   assert.equal(f.db.prepare("SELECT count(*) AS total FROM pump_events").get().total, 1);
 });
 
+test("Legacy pump heartbeats allow a temporary deduction when a final report is missing", async t => {
+  const f = await pumpFixture(t);
+  await f.refill({ initial_ml: 500 });
+  await f.calibrate({ standard_ms: 5000, samples_ml: [100] });
+  await f.sample(1);
+  assert.equal((await f.start("spray", 15)).status, 200);
+  const { id } = await f.poll({ state: "idle" });
+  f.advance(100);
+  await f.poll({ state: "running", id });
+  f.advance(4000);
+  await f.poll({ state: "running", id });
+  f.advance(22000);
+  let data = await f.pumps();
+  assert.equal(data.spray[0].state, "expired");
+  assert.equal(data.spray[0].water_ml, null);
+  assert.equal(data.spray[0].estimated_water_ml, 80);
+  assert.equal(data.water.remaining_ml, 420);
+  await f.poll({ state: "stopped", id, actual_on_ms: 5500, reason_code: "POLL_FAILED" });
+  data = await f.pumps();
+  assert.equal(data.spray[0].water_ml, 110);
+  assert.equal(data.spray[0].estimated_water_ml, null);
+  assert.equal(data.water.remaining_ml, 390);
+
+  assert.equal((await f.start("spray", 15)).status, 200);
+  const single = await f.poll({ state: "idle" });
+  await f.poll({ state: "running", id: single.id });
+  f.advance(26000);
+  data = await f.pumps();
+  assert.equal(data.spray[0].estimated_water_ml, null);
+  assert.equal(data.water.remaining_ml, 390);
+});
+
 test("Manual bottle levels accept 0–500 mL, keep tank settings and set the basis for future usage", async t => {
   const f = await pumpFixture(t);
   const level = (remaining_ml, request_id = crypto.randomUUID()) =>
@@ -459,6 +491,17 @@ test("Manual bottle levels accept 0–500 mL, keep tank settings and set the bas
   const data = await f.pumps();
   assert.equal(data.water.remaining_ml, 400);
   assert.equal(data.spray.find(item => item.id === run.id).water_ml, 100);
+
+  // A 5-second, 100 mL calibration also applies to a 15-second run.
+  await level(500);
+  assert.equal((await f.calibrate({ standard_ms: 5000, samples_ml: [100], linear: true })).status, 200);
+  assert.equal((await f.start("spray", 15)).status, 200);
+  const longer = await f.poll({ state: "idle" });
+  f.advance(15000);
+  await f.poll({ state: "completed", id: longer.id, actual_on_ms: 15000 });
+  const proportional = await f.pumps();
+  assert.equal(proportional.spray.find(item => item.id === longer.id).water_ml, 300);
+  assert.equal(proportional.water.remaining_ml, 200);
 });
 
 test("Daily LED scheduling handles midnight, manual overrides and firmware compatibility", async t => {
