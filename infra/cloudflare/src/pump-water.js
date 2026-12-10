@@ -1,3 +1,4 @@
+export const PUMP_LEASE_MS = 10_000;
 export const ACTIVE_PUMP_STATES = "('queued','claimed','running','stopping')";
 
 export function expirePumps(db, now) {

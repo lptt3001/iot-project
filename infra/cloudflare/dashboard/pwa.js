@@ -338,6 +338,10 @@
   const scheduleTime = new Intl.DateTimeFormat("vi-VN", {
     timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short",
   });
+  const sprayScheduleTime = new Intl.DateTimeFormat("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
   let scheduleData;
   let scheduleBusy = false;
   let scheduleLoading = false;
@@ -365,14 +369,25 @@
       }
       const job = scheduleData?.spray;
       const pending = job?.status === "pending";
-      const statuses = { pending: "Đang chờ", queued: job?.pump_state ? labels[job.pump_state] : "Đã tạo lệnh",
+      const due = pending && (job.reason_code || job.run_at <= Date.now());
+      const statuses = { pending: due ? "Đến giờ · Đang chờ trạm" : "Đã hẹn",
+        queued: job?.pump_state ? runLabel({ ...job, state: job.pump_state }) : "Đang chờ giao lệnh",
         skipped: "Đã bỏ qua", cancelled: "Đã hủy" };
-      const reason = reasons[job?.device_reason_code ?? job?.pump_reason ?? job?.reason_code];
-      status.textContent = job ? [
-        scheduleTime.format(job.run_at), `${job.seconds} giây`, statuses[job.status], reason,
+      const reasonCode = job?.device_reason_code ?? job?.pump_reason ?? job?.reason_code;
+      const reason = reasons[reasonCode] ?? { DEVICE_UNCONFIRMED: "Mất xác nhận từ thiết bị",
+        QUEUE_EXPIRED: "Trạm chưa nhận lệnh" }[reasonCode];
+      const summary = job ? [
+        `Giờ hẹn ${sprayScheduleTime.format(job.run_at)} (giờ Việt Nam)`,
+        `${job.seconds} giây`, statuses[job.status], reason,
       ].filter(Boolean).join(" · ") : "Chưa có lịch phun.";
-      form.querySelector('[type="submit"]').disabled = scheduleBusy || pending || !form.elements.confirmed.checked;
-      panel.querySelector("[data-cancel-schedule]").hidden = !pending;
+      if (status.textContent !== summary) status.textContent = summary;
+      const fields = panel.querySelector("[data-spray-schedule-fields]");
+      fields.hidden = pending;
+      fields.disabled = scheduleBusy || !scheduleData || pending;
+      form.querySelector('[type="submit"]').disabled = fields.disabled || !form.elements.confirmed.checked;
+      const cancel = panel.querySelector("[data-cancel-schedule]");
+      cancel.hidden = !pending;
+      cancel.disabled = scheduleBusy;
     }
   }
 
@@ -385,10 +400,19 @@
       if (scheduleBusy || scheduleData !== previous) return;
       scheduleData = result;
       renderSchedules(fillLed);
+      document.querySelector("[data-spray-schedule-sync]").hidden = true;
     } catch (error) {
       if (scheduleBusy || scheduleData !== previous) return;
-      for (const panel of schedulePanels) {
-        panel.querySelector(".schedule-status").textContent = error.message;
+      if (state.page === "spray" && scheduleData) {
+        const sync = document.querySelector("[data-spray-schedule-sync]");
+        const message = "Chưa cập nhật được lịch phun. Đang thử lại…";
+        if (sync.textContent !== message) sync.textContent = message;
+        sync.hidden = false;
+      } else {
+        for (const panel of schedulePanels) {
+          const status = panel.querySelector(".schedule-status");
+          if (status.textContent !== error.message) status.textContent = error.message;
+        }
       }
     } finally {
       scheduleLoading = false;
@@ -398,11 +422,15 @@
   async function saveSchedule(kind, body) {
     if (scheduleBusy) return;
     scheduleBusy = true;
+    renderSchedules();
+    let saved = false;
     try {
       scheduleData = await api("/api/schedules/" + kind, { method: "PUT", body, signal: AbortSignal.timeout(7000) });
       if (kind === "spray") {
         document.querySelector('[data-device-schedule="spray"] input[name="confirmed"]').checked = false;
+        document.querySelector("[data-spray-schedule-sync]").hidden = true;
       }
+      saved = true;
       if (kind === "led") toast("Đã lưu trên web. Đang chờ ESP32 xác nhận.");
       else toast(body.action === "cancel" ? "Đã hủy lịch phun." : "Đã lưu lịch.");
     } catch (error) {
@@ -410,6 +438,7 @@
     } finally {
       scheduleBusy = false;
       renderSchedules(true);
+      if (!saved && kind === "spray") loadSchedules(false);
     }
   }
 
@@ -820,13 +849,12 @@
       loadSchedules(false);
     }
   }, 6000);
-  setInterval(() => {
-    if (state.page === "spray" && !document.hidden &&
-        ((scheduleData?.spray?.status === "pending" && scheduleData.spray.run_at <= Date.now()) ||
-          (scheduleData?.spray?.status === "queued" && activeStates.has(scheduleData.spray.pump_state)))) {
-      loadSchedules();
-    }
-  }, 15000);
+  function refreshSpraySchedule() {
+    if (state.page === "spray" && !document.hidden) loadSchedules(false);
+  }
+  document.addEventListener("visibilitychange", refreshSpraySchedule);
+  window.addEventListener("focus", refreshSpraySchedule);
+  setInterval(refreshSpraySchedule, 8000);
   setInterval(()=>{
     if(state.page==="irrigation"&&!document.hidden&&!irrigationBusy)
       loadIrrigation().catch(()=>{document.querySelector("#irrigation-summary").textContent="Chưa cập nhật được số đo.";});

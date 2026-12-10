@@ -582,6 +582,80 @@ test("One-time spray checks weather at execution and dispatch without repeating 
   assert.equal(f.db.prepare("SELECT count(*) AS n FROM pump_runs").get().n, 2);
 });
 
+test("A missed pump heartbeat delays a due spray until an idle poll and a fresh dry sample", async t => {
+  const f = await pumpFixture(t);
+  const runAt = Math.floor(Date.now() / 60000) * 60000 + 120000;
+  const create = async at => {
+    const response = await f.api("/api/schedules/spray", {
+      run_at_local: new Date(at + 7 * 3600000).toISOString().slice(0, 16), seconds: 5, confirmed: true,
+    }, "PUT");
+    assert.equal(response.status, 200);
+    return (await response.json()).spray;
+  };
+  const saved = await create(runAt);
+  const status = async () => (await (await f.api("/api/schedules")).json()).spray;
+  assert.equal(saved.actor, "garden");
+  assert.equal(saved.run_at, runAt);
+  assert.equal(saved.retry_until, runAt + 60000);
+
+  f.advance(runAt - Date.now() - 1);
+  assert.deepEqual(await f.poll({ state: "idle" }), { action: "idle" });
+  f.advance(10001);
+  await runSchedules(f.env);
+  assert.equal((await status()).status, "pending");
+  assert.equal((await status()).reason_code, "PUMP_OFFLINE");
+  assert.deepEqual(await f.poll({ state: "idle" }), { action: "idle" });
+  assert.equal((await status()).reason_code, "RAIN_UNKNOWN");
+
+  f.advance(1000);
+  await f.sample(1);
+  const outcomes = await Promise.all([f.poll({ state: "idle" }), runSchedules(f.env), f.poll({ state: "idle" })]);
+  assert.equal(outcomes.filter(outcome => outcome?.action === "start").length, 1);
+  assert.deepEqual(outcomes.find(outcome => outcome?.action === "start"), { action: "start", id: saved.id, mode: "spray", seconds: 5 });
+  assert.equal((await status()).pump_state, "claimed");
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM pump_runs").get().n, 1);
+  await f.poll({ state: "completed", id: saved.id, actual_on_ms: 5000 });
+  assert.equal((await status()).pump_state, "completed");
+
+  const missedAt = runAt + 60000;
+  const missed = await create(missedAt);
+  f.advance(missedAt - Date.now());
+  await runSchedules(f.env);
+  assert.equal((await status()).reason_code, "PUMP_OFFLINE");
+  f.advance(60000);
+  await f.sample(1);
+  assert.deepEqual(await f.poll({ state: "idle" }), { action: "idle" });
+  assert.equal((await status()).status, "skipped");
+  assert.equal((await status()).reason_code, "PUMP_OFFLINE");
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM pump_runs WHERE id=?").get(missed.id).n, 0);
+});
+
+test("A due spray waits for the irrigation pump and remains cancellable", async t => {
+  const f = await pumpFixture(t);
+  const at = Math.floor(Date.now() / 60000) * 60000 + 60000;
+  const response = await f.api("/api/schedules/spray", {
+    run_at_local: new Date(at + 7 * 3600000).toISOString().slice(0, 16), seconds: 5, confirmed: true,
+  }, "PUT");
+  assert.equal(response.status, 200);
+  const { spray } = await response.json();
+  f.advance(at - 500 - Date.now());
+  await f.poll({ state: "idle" });
+  assert.equal((await f.start("irrigation", 5)).status, 200);
+  const irrigation = await f.poll({ state: "idle" });
+  f.advance(500);
+  await f.sample(1);
+  await runSchedules(f.env);
+  const pending = (await (await f.api("/api/schedules")).json()).spray;
+  assert.equal(pending.status, "pending");
+  assert.equal(pending.reason_code, "PUMP_BUSY");
+  const cancellation = await f.api("/api/schedules/spray", { action: "cancel", id: spray.id }, "PUT");
+  assert.equal(cancellation.status, 200);
+  assert.equal((await cancellation.json()).spray.status, "cancelled");
+  await f.poll({ state: "completed", id: irrigation.id, actual_on_ms: 5000 });
+  assert.deepEqual(await f.poll({ state: "idle" }), { action: "idle" });
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM pump_runs WHERE id=?").get(spray.id).n, 0);
+});
+
 test("Spray calendar returns real spray usage and increased levels for Vietnam date ranges", async t => {
   const f = await pumpFixture(t);
   const midnight = Date.UTC(2026, 10, 30, 17);
@@ -646,6 +720,24 @@ test("Android account permissions, FCM test, alert delivery and detail", async t
   assert.equal((await (await call("/api/dashboard", { cookie: admin })).json()).account.role, "admin");
   assert.equal((await (await call("/api/dashboard", { cookie: member })).json()).account.role, "member");
   assert.equal((await call("/api/pumps", { cookie: member })).status, 200);
+  const scheduleAt = Math.floor(Date.now() / 60000) * 60000 + 60000;
+  const schedule = { method: "PUT", body: {
+    run_at_local: new Date(scheduleAt + 7 * 3600000).toISOString().slice(0, 16), seconds: 5, confirmed: true,
+  } };
+  Object.assign(env, { PUMP_DEVICE_TOKEN: "sample-pump", SPRAY_WATER_DEMO: "1" });
+  assert.equal((await call("/api/schedules")).status, 401);
+  assert.equal((await call("/api/schedules/spray", { ...schedule, cookie: member })).status, 403);
+  const createdSchedule = await call("/api/schedules/spray", { ...schedule, cookie: admin });
+  assert.equal(createdSchedule.status, 200);
+  const sharedSchedule = (await (await call("/api/schedules", { cookie: member })).json()).spray;
+  assert.equal(sharedSchedule.run_at, scheduleAt);
+  assert.equal(sharedSchedule.id, (await createdSchedule.json()).spray.id);
+  assert.equal((await call("/api/schedules/spray", { method: "PUT", cookie: member,
+    body: { action: "cancel", id: sharedSchedule.id } })).status, 403);
+  assert.equal((await call("/api/schedules/spray", { method: "PUT", cookie: admin,
+    body: { action: "cancel", id: sharedSchedule.id } })).status, 200);
+  delete env.SPRAY_WATER_DEMO;
+  delete env.PUMP_DEVICE_TOKEN;
   const irrigation = { method: "POST", body: { action: "start", seconds: 5 } };
   assert.equal((await call("/api/pumps/irrigation", { ...irrigation, cookie: member })).status, 403);
   assert.equal((await call("/api/pumps/spray", { ...irrigation, cookie: member,

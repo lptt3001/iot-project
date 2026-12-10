@@ -1,7 +1,8 @@
-import { ACTIVE_PUMP_STATES, expirePumps, readWater } from "./pump-water.js";
+import { ACTIVE_PUMP_STATES, PUMP_LEASE_MS, expirePumps, readWater } from "./pump-water.js";
+import { dueSprayStatements } from "./device-schedules.js";
 import { demoEnabled, logManualBlock, MANUAL_RAIN_OK, NO_RAIN_READING, RAIN_GUARD, rainReason, uncheckedRain } from "./spray-guard.js";
 
-export const PUMP_LEASE_MS = 10000;
+export { PUMP_LEASE_MS };
 
 export const RUN_WATER_ML = `CASE
   WHEN r.claimed_at IS NULL AND r.device_reported_at IS NULL
@@ -129,7 +130,7 @@ export async function pollPumps(env, body, fail) {
         body.reason_code ?? null, body.id)]);
     return { action: "idle" };
   }
-  const results = await db.batch([...sync, db.prepare(`${RAIN_GUARD} UPDATE pump_runs SET
+  const results = await db.batch([...sync, ...dueSprayStatements(env, now), db.prepare(`${RAIN_GUARD} UPDATE pump_runs SET
     state='claimed', claimed_at=?, expires_at=?+seconds*1000,
     rain_message_id=CASE WHEN mode='spray' THEN (SELECT message_id FROM guard) END
     WHERE state='queued' AND expires_at>? RETURNING id,mode,seconds`)

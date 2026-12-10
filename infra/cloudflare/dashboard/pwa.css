@@ -234,6 +234,10 @@
 .schedule-panel h2 { color: #244c3d; }
 .schedule-status { margin: 6px 0 12px; color: #4e695a; }
 .schedule-panel .form-grid input { min-width: 0; }
+.spray-schedule-fields { display: block; min-width: 0; padding: 0; margin: 0; border: 0; }
+.spray-schedule-fields .form-grid label { flex-direction: column; align-items: stretch; gap: 4px; }
+.spray-schedule-fields .check-row { margin: 10px 0; }
+.schedule-note, [data-spray-schedule-sync] { margin: 8px 0; color: #4e695a; font-size: 12px; }
 
 
 .spray-chart {
