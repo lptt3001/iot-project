@@ -33,11 +33,6 @@ const _runReasons = {
   'CROP_CHANGED': 'Đã chuyển hồ sơ cây của trạm',
   'AUTOMATIC_DISABLED': 'Đã tắt phun tự động',
   'DEMO_DISABLED': 'Phun nước thử chưa được mở',
-  'SCHEDULE_MISSED': 'Đã quá thời gian chờ',
-  'PUMP_OFFLINE': 'Bộ bơm ngoại tuyến',
-  'PUMP_BUSY': 'Bộ bơm đang bận',
-  'QUEUE_EXPIRED': 'Thiết bị chưa nhận lệnh',
-  'DEVICE_UNCONFIRMED': 'Mất xác nhận từ thiết bị',
 };
 const _activeRunStates = {'queued', 'claimed', 'running', 'stopping'};
 
@@ -817,107 +812,25 @@ class PumpScreen extends StatefulWidget {
   State<PumpScreen> createState() => _PumpScreenState();
 }
 
-class _PumpScreenState extends State<PumpScreen> with WidgetsBindingObserver {
+class _PumpScreenState extends State<PumpScreen> {
   final _seconds = TextEditingController(text: '5');
   Timer? _timer;
   Json? _data;
-  Json? _schedule;
   String? _error;
-  String? _scheduleError;
-  bool _foreground = true;
   bool _loading = false;
   bool _sending = false;
   bool _confirming = false;
-  bool _readingSchedule = false;
-  bool _savingSchedule = false;
-  bool _editingSchedule = false;
   int _commandRevision = 0;
-  int _scheduleRevision = 0;
   String get _mode => widget.spray ? 'spray' : 'irrigation';
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_refresh());
-    _timer = Timer.periodic(const Duration(seconds: 5), (timer) {
-      if (!_foreground) return;
-      unawaited(_reload());
-      if (timer.tick.isEven) unawaited(_reloadSchedule());
-    });
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
-    if (_foreground) unawaited(_refresh());
-  }
-
-  Future<void> _refresh() async {
-    await Future.wait([_reload(), _reloadSchedule()]);
-  }
-
-  Future<void> _reloadSchedule() async {
-    if (!widget.spray || _readingSchedule || _savingSchedule) return;
-    _readingSchedule = true;
-    final revision = _scheduleRevision;
-    try {
-      final value = await widget.api.get('/api/schedules');
-      if (mounted && revision == _scheduleRevision) {
-        setState(() {
-          _schedule = object(value['spray']);
-          _scheduleError = null;
-        });
-      }
-    } catch (error) {
-      if (mounted && revision == _scheduleRevision) {
-        setState(() => _scheduleError = errorText(error));
-      }
-    } finally {
-      _readingSchedule = false;
-    }
-  }
-
-  Future<void> _saveSchedule(Json request) async {
-    if (_savingSchedule || !widget.isAdmin) return;
-    _scheduleRevision++;
-    setState(() => _savingSchedule = true);
-    try {
-      final value = await widget.api.json(
-        'PUT',
-        '/api/schedules/spray',
-        body: request,
-      );
-      if (!mounted) return;
-      setState(() {
-        _schedule = object(value['spray']);
-        _scheduleError = null;
-      });
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(errorText(error))));
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _savingSchedule = false);
-        unawaited(_reloadSchedule());
-      }
-    }
-  }
-
-  Future<void> _openScheduleForm() async {
-    if (!widget.isAdmin || _editingSchedule || _savingSchedule) return;
-    _editingSchedule = true;
-    try {
-      final request = await showDialog<Json>(
-        context: context,
-        builder: (_) => const _SprayScheduleForm(),
-      );
-      if (mounted && request != null) await _saveSchedule(request);
-    } finally {
-      _editingSchedule = false;
-    }
+    unawaited(_reload());
+    _timer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_reload()),
+    );
   }
 
   Future<void> _reload() async {
@@ -992,97 +905,9 @@ class _PumpScreenState extends State<PumpScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _seconds.dispose();
     super.dispose();
-  }
-
-  Widget _scheduleCard(BuildContext context, {required bool online}) {
-    final schedule = _schedule;
-    final id = schedule?['id'];
-    final status = schedule?['status'];
-    final reason =
-        _runReasons[schedule?['device_reason_code'] ??
-            schedule?['pump_reason'] ??
-            schedule?['reason_code']];
-    final state = switch (status) {
-      'pending' => reason == null ? 'Đã đặt lịch' : 'Đang chờ thực hiện',
-      'queued' =>
-        schedule?['pump_state'] == null
-            ? 'Chờ giao lệnh'
-            : _runLabel({
-                'device_outcome': schedule?['device_outcome'],
-                'claimed_at': schedule?['claimed_at'],
-              }, schedule?['pump_state']),
-      'skipped' => 'Đã bỏ qua',
-      'cancelled' => 'Đã hủy',
-      _ => 'Đang cập nhật',
-    };
-    final scheduledAt = _vietnamDate(schedule?['run_at']);
-    final retryUntil = _vietnamDate(schedule?['retry_until']);
-    final canCancel = status == 'pending' && id is String;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Hẹn giờ phun',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                IconButton(
-                  onPressed: _savingSchedule ? null : _reloadSchedule,
-                  tooltip: 'Làm mới lịch phun',
-                  icon: const Icon(Icons.refresh),
-                ),
-              ],
-            ),
-            if (scheduledAt != null) ...[
-              Text(
-                '${_formatScheduleDate(scheduledAt)} · Giờ Việt Nam',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              Text('${schedule?['seconds']} giây · $state'),
-              if (schedule?['actor'] case final String actor
-                  when actor.isNotEmpty)
-                Text('Do $actor đặt'),
-              if (reason != null) Text(reason),
-              if (status == 'pending' && reason != null && retryUntil != null)
-                Text('Chờ đến ${_formatScheduleDate(retryUntil)}'),
-            ] else if (_scheduleError == null)
-              Text(
-                schedule == null ? 'Đang đọc lịch phun…' : 'Chưa có lịch phun.',
-              ),
-            if (_scheduleError case final error?)
-              Text('Chưa cập nhật được lịch · $error'),
-            if (widget.isAdmin) ...[
-              const SizedBox(height: 12),
-              if (!online && _data != null)
-                const Text('Lịch cần bộ bơm kết nối để thực hiện.'),
-              if (canCancel)
-                OutlinedButton(
-                  onPressed: _savingSchedule
-                      ? null
-                      : () => _saveSchedule({'action': 'cancel', 'id': id}),
-                  child: const Text('Hủy lịch phun'),
-                )
-              else
-                FilledButton(
-                  onPressed: _savingSchedule || schedule == null
-                      ? null
-                      : _openScheduleForm,
-                  child: const Text('Đặt lịch phun'),
-                ),
-            ],
-          ],
-        ),
-      ),
-    );
   }
 
   @override
@@ -1109,15 +934,13 @@ class _PumpScreenState extends State<PumpScreen> with WidgetsBindingObserver {
             (guard['allows_start'] == true &&
                 _data?['spray_demo_available'] == true));
     return RefreshIndicator(
-      onRefresh: _refresh,
+      onRefresh: _reload,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
           if (!widget.spray)
             IrrigationPanel(api: widget.api, isAdmin: widget.isAdmin),
-          if (widget.spray)
-            _scheduleCard(context, online: _data?['online'] == true),
           if (widget.spray && widget.isAdmin) SprayAutomation(api: widget.api),
           if (_error case final error?)
             ErrorPanel(message: error, retry: _reload),
@@ -1207,156 +1030,4 @@ class _PumpScreenState extends State<PumpScreen> with WidgetsBindingObserver {
       ),
     );
   }
-}
-
-DateTime? _vietnamDate(Object? epochMillis) => epochMillis is num
-    ? DateTime.fromMillisecondsSinceEpoch(
-        epochMillis.toInt(),
-        isUtc: true,
-      ).add(const Duration(hours: 7))
-    : null;
-
-DateTime _vietnamNow() => DateTime.now().toUtc().add(const Duration(hours: 7));
-
-String _twoDigits(int value) => value.toString().padLeft(2, '0');
-
-String _formatScheduleDate(DateTime time) =>
-    '${_twoDigits(time.hour)}:${_twoDigits(time.minute)} · '
-    '${_twoDigits(time.day)}/${_twoDigits(time.month)}/${time.year}';
-
-class _SprayScheduleForm extends StatefulWidget {
-  const _SprayScheduleForm();
-
-  @override
-  State<_SprayScheduleForm> createState() => _SprayScheduleFormState();
-}
-
-class _SprayScheduleFormState extends State<_SprayScheduleForm> {
-  DateTime _when = _vietnamNow().add(const Duration(minutes: 5));
-  int? _duration = 5;
-  bool _confirmed = false;
-  String? _error;
-
-  Future<void> _pickDate() async {
-    final today = _vietnamNow();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: _when.isBefore(today) ? today : _when,
-      firstDate: today,
-      lastDate: DateTime(today.year + 1, today.month, today.day),
-    );
-    if (!mounted || date == null) return;
-    setState(() {
-      _when = DateTime.utc(
-        date.year,
-        date.month,
-        date.day,
-        _when.hour,
-        _when.minute,
-      );
-      _error = null;
-    });
-  }
-
-  Future<void> _pickTime() async {
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_when),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
-    );
-    if (!mounted || time == null) return;
-    setState(() {
-      _when = DateTime.utc(
-        _when.year,
-        _when.month,
-        _when.day,
-        time.hour,
-        time.minute,
-      );
-      _error = null;
-    });
-  }
-
-  void _submit() {
-    final duration = _duration;
-    final start = DateTime.utc(
-      _when.year,
-      _when.month,
-      _when.day,
-      _when.hour,
-      _when.minute,
-    );
-    if (duration == null || duration < 1 || duration > 30) {
-      setState(() => _error = 'Nhập thời lượng từ 1 đến 30 giây.');
-      return;
-    }
-    if (!start.isAfter(_vietnamNow())) {
-      setState(() => _error = 'Chọn thời điểm sắp tới.');
-      return;
-    }
-    Navigator.pop(context, {
-      'run_at_local': start.toIso8601String().substring(0, 16),
-      'seconds': duration,
-      'confirmed': true,
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Đặt lịch phun'),
-    scrollable: true,
-    content: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('${_formatScheduleDate(_when)} · Giờ Việt Nam'),
-        Wrap(
-          spacing: 8,
-          children: [
-            TextButton(onPressed: _pickDate, child: const Text('Chọn ngày')),
-            TextButton(onPressed: _pickTime, child: const Text('Chọn giờ')),
-          ],
-        ),
-        TextFormField(
-          initialValue: '5',
-          onChanged: (value) =>
-              setState(() => _duration = int.tryParse(value.trim())),
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: 'Số giây phun (1–30)'),
-        ),
-        const SizedBox(height: 12),
-        const Text(
-          'Bơm có thể bắt đầu trong vòng 1 phút sau giờ hẹn. '
-          'Giữ khu vực phun an toàn trong suốt thời gian này.',
-        ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          controlAffinity: ListTileControlAffinity.leading,
-          title: const Text(
-            'Đã kiểm tra khu vực an toàn và bình chứa nước sạch.',
-          ),
-          value: _confirmed,
-          onChanged: (value) => setState(() => _confirmed = value == true),
-        ),
-        if (_error case final error?)
-          Text(
-            error,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Hủy'),
-      ),
-      FilledButton(
-        onPressed: _confirmed ? _submit : null,
-        child: const Text('Lưu lịch phun'),
-      ),
-    ],
-  );
 }

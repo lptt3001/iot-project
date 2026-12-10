@@ -14,7 +14,7 @@
     OPERATOR_STOP: "Người vận hành yêu cầu dừng", AUTOMATIC_DISABLED: "Đã tắt phun tự động",
     CROP_CHANGED: "Đã chuyển hồ sơ cây của trạm",
     DEMO_DISABLED: "Phun nước thử chưa được mở",
-    SCHEDULE_MISSED: "Đã quá giờ hẹn", PUMP_OFFLINE: "Bộ bơm ngoại tuyến", PUMP_BUSY: "Bộ bơm đang bận",
+    SCHEDULE_REMOVED: "Lịch phun đã hủy",
   };
   const panels = [...document.querySelectorAll("[data-pump]")];
   const waterForms = [...document.querySelectorAll("[data-water]")];
@@ -334,136 +334,66 @@
   });
 
 
-  const schedulePanels = [...document.querySelectorAll("[data-device-schedule]")];
-  const scheduleTime = new Intl.DateTimeFormat("vi-VN", {
-    timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short",
-  });
-  const sprayScheduleTime = new Intl.DateTimeFormat("vi-VN", {
-    timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  });
-  let scheduleData;
+  const ledSchedulePanel = document.querySelector('[data-device-schedule="led"]');
+  const ledScheduleForm = ledSchedulePanel.querySelector("form");
+  const ledScheduleStatus = ledSchedulePanel.querySelector(".schedule-status");
+  let ledSchedule;
   let scheduleBusy = false;
   let scheduleLoading = false;
   const hhmm = minutes => [Math.floor(minutes / 60), minutes % 60]
     .map(part => String(part).padStart(2, "0")).join(":");
 
-  function renderSchedules(fillLed = false) {
-    for (const panel of schedulePanels) {
-      const kind = panel.dataset.deviceSchedule;
-      const form = panel.querySelector("form");
-      const status = panel.querySelector(".schedule-status");
-      if (kind === "led") {
-        const led = scheduleData?.led;
-        if (!led) continue;
-        if (fillLed) {
-          form.elements.on.value = hhmm(led.on_min);
-          form.elements.off.value = hhmm(led.off_min);
-          form.elements.enabled.checked = Boolean(led.enabled);
-        }
-        const timing = led.enabled
-          ? `Bật ${hhmm(led.on_min)} · Tắt ${hhmm(led.off_min)} · Giờ Việt Nam`
-          : "Lịch đèn đang tắt";
-        status.textContent = `${timing} · ${led.synced_to_station ? "ESP32 đã lưu lịch" : "Chờ ESP32 lưu lịch"}`;
-        continue;
-      }
-      const job = scheduleData?.spray;
-      const pending = job?.status === "pending";
-      const due = pending && (job.reason_code || job.run_at <= Date.now());
-      const statuses = { pending: due ? "Đến giờ · Đang chờ trạm" : "Đã hẹn",
-        queued: job?.pump_state ? runLabel({ ...job, state: job.pump_state }) : "Đang chờ giao lệnh",
-        skipped: "Đã bỏ qua", cancelled: "Đã hủy" };
-      const reasonCode = job?.device_reason_code ?? job?.pump_reason ?? job?.reason_code;
-      const reason = reasons[reasonCode] ?? { DEVICE_UNCONFIRMED: "Mất xác nhận từ thiết bị",
-        QUEUE_EXPIRED: "Trạm chưa nhận lệnh" }[reasonCode];
-      const summary = job ? [
-        `Giờ hẹn ${sprayScheduleTime.format(job.run_at)} (giờ Việt Nam)`,
-        `${job.seconds} giây`, statuses[job.status], reason,
-      ].filter(Boolean).join(" · ") : "Chưa có lịch phun.";
-      if (status.textContent !== summary) status.textContent = summary;
-      const fields = panel.querySelector("[data-spray-schedule-fields]");
-      fields.hidden = pending;
-      fields.disabled = scheduleBusy || !scheduleData || pending;
-      form.querySelector('[type="submit"]').disabled = fields.disabled || !form.elements.confirmed.checked;
-      const cancel = panel.querySelector("[data-cancel-schedule]");
-      cancel.hidden = !pending;
-      cancel.disabled = scheduleBusy;
+  function renderLedSchedule(fillForm = false) {
+    if (!ledSchedule) return;
+    const { on_min: on, off_min: off, enabled, synced_to_station: synced } = ledSchedule;
+    if (fillForm) {
+      ledScheduleForm.elements.on.value = hhmm(on);
+      ledScheduleForm.elements.off.value = hhmm(off);
+      ledScheduleForm.elements.enabled.checked = Boolean(enabled);
     }
+    const timing = enabled ? `Bật ${hhmm(on)} · Tắt ${hhmm(off)} · Giờ Việt Nam` : "Lịch đèn đang tắt";
+    ledScheduleStatus.textContent = `${timing} · ${synced ? "ESP32 đã lưu lịch" : "Chờ ESP32 lưu lịch"}`;
   }
 
-  async function loadSchedules(fillLed = true) {
+  async function loadLedSchedule(fillForm = true) {
     if (scheduleLoading || scheduleBusy) return;
     scheduleLoading = true;
-    const previous = scheduleData;
+    const previous = ledSchedule;
     try {
       const result = await api("/api/schedules", { signal: AbortSignal.timeout(7000) });
-      if (scheduleBusy || scheduleData !== previous) return;
-      scheduleData = result;
-      renderSchedules(fillLed);
-      document.querySelector("[data-spray-schedule-sync]").hidden = true;
+      if (scheduleBusy || ledSchedule !== previous) return;
+      ledSchedule = result.led;
+      renderLedSchedule(fillForm);
     } catch (error) {
-      if (scheduleBusy || scheduleData !== previous) return;
-      if (state.page === "spray" && scheduleData) {
-        const sync = document.querySelector("[data-spray-schedule-sync]");
-        const message = "Chưa cập nhật được lịch phun. Đang thử lại…";
-        if (sync.textContent !== message) sync.textContent = message;
-        sync.hidden = false;
-      } else {
-        for (const panel of schedulePanels) {
-          const status = panel.querySelector(".schedule-status");
-          if (status.textContent !== error.message) status.textContent = error.message;
-        }
-      }
+      if (!scheduleBusy && ledSchedule === previous) ledScheduleStatus.textContent = error.message;
     } finally {
       scheduleLoading = false;
     }
   }
 
-  async function saveSchedule(kind, body) {
+  ledScheduleForm.addEventListener("submit", async event => {
+    event.preventDefault();
     if (scheduleBusy) return;
+    const inputs = ledScheduleForm.elements;
+    const button = ledScheduleForm.querySelector('[type="submit"]');
     scheduleBusy = true;
-    renderSchedules();
-    let saved = false;
+    button.disabled = true;
     try {
-      scheduleData = await api("/api/schedules/" + kind, { method: "PUT", body, signal: AbortSignal.timeout(7000) });
-      if (kind === "spray") {
-        document.querySelector('[data-device-schedule="spray"] input[name="confirmed"]').checked = false;
-        document.querySelector("[data-spray-schedule-sync]").hidden = true;
-      }
-      saved = true;
-      if (kind === "led") toast("Đã lưu trên web. Đang chờ ESP32 xác nhận.");
-      else toast(body.action === "cancel" ? "Đã hủy lịch phun." : "Đã lưu lịch.");
+      const result = await api("/api/schedules/led", {
+        method: "PUT",
+        body: { on: inputs.on.value, off: inputs.off.value, enabled: inputs.enabled.checked },
+        signal: AbortSignal.timeout(7000),
+      });
+      ledSchedule = result.led;
+      toast("Đã lưu trên web. Đang chờ ESP32 xác nhận.");
     } catch (error) {
       toast(error.message, true);
     } finally {
       scheduleBusy = false;
-      renderSchedules(true);
-      if (!saved && kind === "spray") loadSchedules(false);
+      button.disabled = false;
+      renderLedSchedule(true);
     }
-  }
-
-  for (const panel of schedulePanels) {
-    const kind = panel.dataset.deviceSchedule;
-    const form = panel.querySelector("form");
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      const inputs = form.elements;
-      const body = kind === "led"
-        ? { on: inputs.on.value, off: inputs.off.value, enabled: inputs.enabled.checked }
-        : { run_at_local: inputs.at.value, seconds: inputs.seconds.valueAsNumber, confirmed: inputs.confirmed.checked };
-      saveSchedule(kind, body);
-    });
-    if (kind === "spray") {
-      form.elements.confirmed.addEventListener("change", () => renderSchedules());
-      panel.querySelector("[data-cancel-schedule]").addEventListener("click", () => {
-        if (scheduleData?.spray?.status === "pending") {
-          saveSchedule(kind, { action: "cancel", id: scheduleData.spray.id });
-        }
-      });
-    }
-  }
-
-
+  });
 
   const sprayChart = document.querySelector("[data-spray-chart]");
   const chartDayMs = 86400000;
@@ -476,6 +406,10 @@
   let chartRequest = 0;
   let lastChartKey;
 
+  const sampleHistoryTime = new Intl.DateTimeFormat("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short",
+  });
+
   function sampleHistoryItem(event) {
     const item = document.createElement("li");
     item.className = "spray-sample-entry";
@@ -486,7 +420,7 @@
     volume.textContent = `${ml.format(event.volume_ml)} mL`;
     const time = document.createElement("time");
     time.dateTime = new Date(event.at).toISOString();
-    time.textContent = scheduleTime.format(event.at);
+    time.textContent = sampleHistoryTime.format(event.at);
     if (event.seconds != null) time.textContent += ` · ${event.seconds} giây`;
     item.append(label, volume, time);
     return item;
@@ -837,7 +771,7 @@
   document.addEventListener("garden-route", () => {
     if (state.page === "irrigation") loadIrrigation(true).catch(error=>toast(error.message,true));
     if (state.page === "mobile") refreshPush();
-    if (["images", "spray"].includes(state.page)) loadSchedules();
+    if (state.page === "images") loadLedSchedule();
     if (state.page === "spray") loadSprayChart();
     refreshPumps();
     openAlert();
@@ -845,16 +779,10 @@
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(error => console.warn(error.name));
   setInterval(refreshPumps, 2000);
   setInterval(() => {
-    if (state.page === "images" && !document.hidden && scheduleData?.led?.synced_to_station === 0) {
-      loadSchedules(false);
+    if (state.page === "images" && !document.hidden && ledSchedule?.synced_to_station === 0) {
+      loadLedSchedule(false);
     }
   }, 6000);
-  function refreshSpraySchedule() {
-    if (state.page === "spray" && !document.hidden) loadSchedules(false);
-  }
-  document.addEventListener("visibilitychange", refreshSpraySchedule);
-  window.addEventListener("focus", refreshSpraySchedule);
-  setInterval(refreshSpraySchedule, 8000);
   setInterval(()=>{
     if(state.page==="irrigation"&&!document.hidden&&!irrigationBusy)
       loadIrrigation().catch(()=>{document.querySelector("#irrigation-summary").textContent="Chưa cập nhật được số đo.";});

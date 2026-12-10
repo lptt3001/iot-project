@@ -16,9 +16,11 @@ Quản trị viên nhập hai mốc ADC đo tại chỗ, đặt ngưỡng bật 
 
 Các chức năng bản mẫu gồm tưới theo thời lượng do admin đặt, phun nước thử có xác nhận, dừng và xem lịch sử riêng. Mục Tưới tiêu hiển thị ADC đất của trạm. Mục Phun dẫn đến danh sách cảnh báo để người vận hành kiểm tra trước khi ra lệnh. Hai chức năng dùng API/đăng nhập hiện tại và các bảng bổ sung trong D1. Worker gửi tin thử ngay, xử lý cảnh báo cảm biến và ảnh khi có dữ liệu mới, và gửi lại theo cron hiện có nếu cần.
 
-### Hẹn giờ đèn và phun
+### Hẹn giờ đèn
 
-Sau các schema bơm và đèn, áp dụng `device-schedules.sql` trước khi triển khai Worker với cron mỗi phút. Mọi tài khoản đã được duyệt xem cùng lịch theo giờ Việt Nam. Có một lịch đèn hằng ngày và một lịch phun đang chờ. Worker kiểm tra lịch phun khi bộ bơm báo rảnh và theo cron mỗi phút. Trong 60 giây kể từ giờ đã đặt, lịch có thể đợi bộ bơm kết nối lại, hết bận hoặc có số đo khô mới. Khi phát hiện mưa, Worker bỏ qua lịch. Quá hạn, Worker giữ lý do chờ cuối cùng và không giao lượt mới. Mỗi lịch chỉ tạo một lượt phun. Cập nhật này dùng schema và firmware hiện tại. Áp dụng thêm `led-schedule-sync.sql` trước khi triển khai bản hỗ trợ xác nhận lưu lịch trên ESP32. Firmware tổng v6 nhận giờ bật, giờ tắt và trạng thái lặp qua `/led?schedule=2`, lưu vào NVS và gửi xác nhận phiên bản lịch. Firmware v5 tiếp tục dùng `/led?schedule=1`.
+Áp dụng `device-schedules.sql` và `led-schedule-sync.sql` sau các schema bơm và đèn. Worker cập nhật lịch đèn hằng ngày theo giờ Việt Nam qua cron mỗi phút. Firmware tổng từ v6 nhận giờ bật, giờ tắt và trạng thái lặp qua `/led?schedule=2`, lưu vào NVS và gửi xác nhận phiên bản lịch. Firmware v5 tiếp tục dùng `/led?schedule=1`.
+
+Trước khi triển khai bản gỡ hẹn giờ phun, chạy `retire-spray-schedules.sql` trên D1 sau các schema bơm và lịch. SQL này có thể chạy lại. Nó chặn thao tác đặt lịch và giao lệnh phun hẹn giờ ở phiên bản cũ trong lúc triển khai, hủy lịch còn chờ và dừng lệnh hẹn giờ chưa giao. Lượt đã giao và các bản ghi cũ được lưu lại. `GET /api/schedules` tiếp tục trả lịch đèn với `spray: null`. Ứng dụng cũ gửi `PUT /api/schedules/spray` sẽ nhận lỗi 410.
 
 Áp dụng `spray-history-samples.sql` trước khi triển khai biểu đồ và nhật ký mẫu trên web. Các bản ghi mẫu nằm trong bảng riêng và web đánh dấu bằng vân sọc trên biểu đồ.
 

@@ -15,7 +15,7 @@ import {
   TELEGRAM_RETRY_CRON, pruneTelegramAlerts,
 } from "./telegram-alerts.js";
 import { LedControlError, ledStatus, setLed, ledCommand, confirmLed } from "./led-control.js";
-import { readSchedules, writeSchedule, runSchedules, SCHEDULE_CRON } from "./device-schedules.js";
+import { readSchedules, writeLedSchedule, runSchedules, SCHEDULE_CRON } from "./device-schedules.js";
 import { sprayCalendar } from "./spray-calendar.js";
 import { setImageTrashed, cameraImageInsert, uploadedImageInsert } from "./image-library.js";
 import { StationStartupError, recordStationStartup, pruneStationStartups } from "./station-startups.js";
@@ -375,7 +375,10 @@ async function handle(request, env, ctx) {
     if (request.method !== "PUT" || !schedules[1]) throw new RequestError(405, "Phương thức không được hỗ trợ.");
     if (account.role !== "admin") throw new RequestError(403, "Chỉ quản trị viên được đặt lịch.");
     verifyDashboardWrite(request, url);
-    return json(await writeSchedule(env, schedules[1], await readSmallJson(request), account, rejectRequest));
+    if (schedules[1] === "spray") {
+      throw rejectRequest(410, "Tính năng hẹn giờ phun đã được gỡ bỏ.", "SCHEDULE_REMOVED");
+    }
+    return json(await writeLedSchedule(env.DB, await readSmallJson(request), rejectRequest));
   }
   const waterRoute = /^\/api\/pumps\/water(?:\/(calibration|refill|level))?$/.exec(pathname);
   if (waterRoute) {

@@ -160,23 +160,6 @@
     </form>
   </details>
  </article>
- <article class="card schedule-panel" data-device-schedule="spray">
-  <h2>Hẹn giờ phun</h2>
-  <p class="schedule-status" role="status">Đang đọc lịch phun…</p>
-  <p data-spray-schedule-sync role="status" hidden></p>
-  <form data-dashboard-admin hidden>
-   <fieldset class="spray-schedule-fields" aria-label="Đặt lịch phun" data-spray-schedule-fields disabled>
-    <div class="form-grid">
-     <label>Ngày và giờ phun (giờ Việt Nam)<input name="at" type="datetime-local" required></label>
-     <label>Thời lượng (giây)<input name="seconds" type="number" min="1" max="30" value="5" required></label>
-    </div>
-    <p class="schedule-note">Lịch có thể chờ tối đa 1 phút nếu trạm chưa sẵn sàng.</p>
-    <label class="check-row"><input name="confirmed" type="checkbox" required> Tôi đã kiểm tra khu vực an toàn và bình chứa nước sạch.</label>
-    <button class="button" type="submit" disabled>Đặt lịch phun</button>
-   </fieldset>
-   <button class="button secondary" type="button" data-cancel-schedule hidden>Hủy lịch phun</button>
-  </form>
- </article>
  <article class="card pump-history spray-history"><h2>Lịch sử phun</h2><ul data-history="spray"></ul></article>
  </div>
 </section>

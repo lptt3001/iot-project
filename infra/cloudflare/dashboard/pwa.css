@@ -44,7 +44,7 @@
 /* A 500 mL bottle filled from the latest confirmed pump usage. */
 .spray-layout {
   display: grid;
-  grid-template: "pump side" auto "water side" auto "timed side" auto "history side" 1fr / minmax(0, 720px) minmax(236px, 414px);
+  grid-template: "pump side" auto "water side" auto "history side" 1fr / minmax(0, 720px) minmax(236px, 414px);
   gap: 18px;
   align-items: start;
   max-width: 1152px;
@@ -54,7 +54,6 @@
 .spray-layout > [data-pump="spray"] { grid-area: pump; }
 .spray-water-settings { grid-area: water; }
 .spray-side-stack { grid-area: side; display: grid; gap: 18px; min-width: 0; }
-.spray-layout > [data-device-schedule="spray"] { grid-area: timed; margin-bottom: 0; }
 .spray-layout > .spray-history { grid-area: history; margin-bottom: 0; }
 .spray-sample-entry {
   display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 10px;
@@ -234,10 +233,6 @@
 .schedule-panel h2 { color: #244c3d; }
 .schedule-status { margin: 6px 0 12px; color: #4e695a; }
 .schedule-panel .form-grid input { min-width: 0; }
-.spray-schedule-fields { display: block; min-width: 0; padding: 0; margin: 0; border: 0; }
-.spray-schedule-fields .form-grid label { flex-direction: column; align-items: stretch; gap: 4px; }
-.spray-schedule-fields .check-row { margin: 10px 0; }
-.schedule-note, [data-spray-schedule-sync] { margin: 8px 0; color: #4e695a; font-size: 12px; }
 
 
 .spray-chart {
@@ -290,7 +285,7 @@
 .spray-chart-note:empty { display: none; }
 .spray-bottle-note { margin-top: 12px; font-size: 12px; color: #4e695a; }
 @media (max-width: 750px) {
-  .spray-layout { grid-template: "pump" auto "side" auto "water" auto "timed" auto "history" auto / minmax(0, 1fr); }
+  .spray-layout { grid-template: "pump" auto "side" auto "water" auto "history" auto / minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   .spray-bottle-liquid { transition: none; }
